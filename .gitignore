@@ -1,1 +1,14 @@
 .DS_Store
+node_modules/
+.next/
+out/
+.env
+.env.local
+.env.*.local
+.data/
+.private-storage/
+.local-outbox/
+coverage/
+*.log
+next-env.d.ts
+tsconfig.tsbuildinfo

@@ -1,0 +1,199 @@
+import { z } from "zod";
+
+const envSchema = z.object({
+  APP_ENV: z.enum(["development", "staging", "production", "test"]).default("development"),
+  PUBLIC_APP_URL: z.string().url().default("http://localhost:3000"),
+  ALLOW_LIVE_STRIPE: z.enum(["true", "false"]).default("false"),
+  STRIPE_SECRET_KEY: z.string().default(""),
+  STRIPE_PUBLISHABLE_KEY: z.string().default(""),
+  STRIPE_WEBHOOK_SECRET: z.string().default(""),
+  STRIPE_PRODUCT_ID: z.string().default(""),
+  STRIPE_PRICE_ID: z.string().default(""),
+  SQLITE_DB_PATH: z.string().default(".data/store.sqlite"),
+  PRIVATE_STORAGE_PROVIDER: z.enum(["local", "s3"]).default("local"),
+  PRIVATE_STORAGE_DIR: z.string().default(".private-storage"),
+  S3_BUCKET: z.string().default(""),
+  S3_REGION: z.string().default("auto"),
+  S3_ENDPOINT: z.string().default(""),
+  S3_ACCESS_KEY_ID: z.string().default(""),
+  S3_SECRET_ACCESS_KEY: z.string().default(""),
+  MAX_PDF_UPLOAD_MB: z.coerce.number().int().min(1).max(500).default(150),
+  EMAIL_PROVIDER: z.enum(["local", "resend"]).default("local"),
+  RESEND_API_KEY: z.string().default(""),
+  EMAIL_FROM: z.string().default("TailorMade Coloring Book <noreply@tailormadecoloringbook.com>"),
+  SUPPORT_EMAIL: z.string().email().default("tailormadecoloringbook@gmail.com"),
+  OWNER_NOTIFICATION_EMAIL: z.string().default("tailormadecoloringbook@gmail.com"),
+  DOWNLOAD_TOKEN_SECRET: z.string().default("dev-only-download-secret-change-in-production"),
+  ADMIN_SESSION_SECRET: z.string().default("dev-only-admin-session-secret-change-in-production"),
+  ADMIN_EMAIL: z.string().email().default("tailormadecoloringbook@gmail.com"),
+  ADMIN_PASSWORD_HASH: z.string().default(""),
+  ANALYTICS_ENABLED: z.enum(["true", "false"]).default("false"),
+});
+
+export type AppEnv = z.infer<typeof envSchema> & {
+  stripeMode: "test" | "live" | "unconfigured";
+  isVercel: boolean;
+  vercelEnv: string | null;
+};
+
+export class LiveStripeGuardError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LiveStripeGuardError";
+  }
+}
+
+export class ConfigValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConfigValidationError";
+  }
+}
+
+export function isPlaceholderValue(value: string): boolean {
+  const v = (value || "").trim().toLowerCase();
+  if (!v) return false;
+  return (
+    v.includes("replace-with") ||
+    v.includes("replace_me") ||
+    v.includes("dev-only-") ||
+    v.includes("changeme") ||
+    v === "placeholder"
+  );
+}
+
+export function isValidScryptHash(value: string): boolean {
+  const v = (value || "").trim();
+  if (!v.startsWith("scrypt:")) return false;
+  const parts = v.split(":");
+  if (parts.length !== 3) return false;
+  const [, salt, derived] = parts;
+  return (
+    /^[a-f0-9]+$/i.test(salt) &&
+    salt.length >= 16 &&
+    /^[a-f0-9]+$/i.test(derived) &&
+    derived.length >= 64
+  );
+}
+
+export function getEnv(): AppEnv {
+  const isVercel = process.env.VERCEL === "1";
+  const vercelEnv = process.env.VERCEL_ENV || null;
+  const inferredUrl =
+    process.env.PUBLIC_APP_URL ||
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000");
+
+  const parsed = envSchema.safeParse({
+    APP_ENV:
+      process.env.APP_ENV ||
+      (vercelEnv === "production"
+        ? "production"
+        : vercelEnv === "preview"
+          ? "staging"
+          : process.env.NODE_ENV === "test"
+            ? "test"
+            : "development"),
+    PUBLIC_APP_URL: inferredUrl,
+    ALLOW_LIVE_STRIPE: process.env.ALLOW_LIVE_STRIPE || "false",
+    STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY || "",
+    STRIPE_PUBLISHABLE_KEY: process.env.STRIPE_PUBLISHABLE_KEY || "",
+    STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET || "",
+    STRIPE_PRODUCT_ID: process.env.STRIPE_PRODUCT_ID || "",
+    STRIPE_PRICE_ID: process.env.STRIPE_PRICE_ID || "",
+    SQLITE_DB_PATH: process.env.SQLITE_DB_PATH || ".data/store.sqlite",
+    PRIVATE_STORAGE_PROVIDER: process.env.PRIVATE_STORAGE_PROVIDER || "local",
+    PRIVATE_STORAGE_DIR: process.env.PRIVATE_STORAGE_DIR || ".private-storage",
+    S3_BUCKET: process.env.S3_BUCKET || "",
+    S3_REGION: process.env.S3_REGION || "auto",
+    S3_ENDPOINT: process.env.S3_ENDPOINT || "",
+    S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID || "",
+    S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY || "",
+    MAX_PDF_UPLOAD_MB: process.env.MAX_PDF_UPLOAD_MB || "150",
+    EMAIL_PROVIDER: process.env.EMAIL_PROVIDER || (process.env.RESEND_API_KEY ? "resend" : "local"),
+    RESEND_API_KEY: process.env.RESEND_API_KEY || "",
+    EMAIL_FROM: process.env.EMAIL_FROM || "TailorMade Coloring Book <noreply@tailormadecoloringbook.com>",
+    SUPPORT_EMAIL: process.env.SUPPORT_EMAIL || "tailormadecoloringbook@gmail.com",
+    OWNER_NOTIFICATION_EMAIL: process.env.OWNER_NOTIFICATION_EMAIL || "tailormadecoloringbook@gmail.com",
+    DOWNLOAD_TOKEN_SECRET:
+      process.env.DOWNLOAD_TOKEN_SECRET || "dev-only-download-secret-change-in-production",
+    ADMIN_SESSION_SECRET:
+      process.env.ADMIN_SESSION_SECRET || "dev-only-admin-session-secret-change-in-production",
+    ADMIN_EMAIL: process.env.ADMIN_EMAIL || "tailormadecoloringbook@gmail.com",
+    ADMIN_PASSWORD_HASH: process.env.ADMIN_PASSWORD_HASH || "",
+    ANALYTICS_ENABLED: process.env.ANALYTICS_ENABLED || "false",
+  });
+
+  if (!parsed.success) {
+    throw new Error(`Invalid environment configuration: ${parsed.error.message}`);
+  }
+
+  const data = parsed.data;
+  const trimmedKey = data.STRIPE_SECRET_KEY.trim();
+  const isLiveKey = trimmedKey.startsWith("sk_live_") || trimmedKey.startsWith("rk_live_");
+  const isTestKey = trimmedKey.startsWith("sk_test_") || trimmedKey.startsWith("rk_test_");
+
+  if (isLiveKey && !(data.APP_ENV === "production" && data.ALLOW_LIVE_STRIPE === "true")) {
+    throw new LiveStripeGuardError(
+      "Refusing to initialize Stripe with a LIVE key outside authorized production mode. Set APP_ENV=production and ALLOW_LIVE_STRIPE=true only when explicitly approved."
+    );
+  }
+
+  if (data.APP_ENV === "production") {
+    if (isPlaceholderValue(data.DOWNLOAD_TOKEN_SECRET) || data.DOWNLOAD_TOKEN_SECRET.length < 32) {
+      throw new ConfigValidationError(
+        "DOWNLOAD_TOKEN_SECRET must be a strong non-placeholder secret (32+ chars) in production."
+      );
+    }
+    if (isPlaceholderValue(data.ADMIN_SESSION_SECRET) || data.ADMIN_SESSION_SECRET.length < 32) {
+      throw new ConfigValidationError(
+        "ADMIN_SESSION_SECRET must be a strong non-placeholder secret (32+ chars) in production."
+      );
+    }
+  }
+
+  const stripeMode: AppEnv["stripeMode"] = isLiveKey
+    ? "live"
+    : isTestKey
+      ? "test"
+      : "unconfigured";
+
+  return {
+    ...data,
+    PUBLIC_APP_URL: data.PUBLIC_APP_URL.replace(/\/+$/, ""),
+    stripeMode,
+    isVercel,
+    vercelEnv,
+  };
+}
+
+export function getPublicAppUrl(): string {
+  return getEnv().PUBLIC_APP_URL;
+}
+
+export function getRuntimeEnvironmentLabel(checkoutEnabled = true): string {
+  const env = getEnv();
+  if (env.APP_ENV === "production") {
+    if (!checkoutEnabled || env.stripeMode === "unconfigured") {
+      return "PRODUCTION — CHECKOUT DISABLED";
+    }
+    return env.stripeMode === "live"
+      ? "PRODUCTION — LIVE PAYMENTS ENABLED"
+      : "PRODUCTION — TEST MODE";
+  }
+  if (env.APP_ENV === "staging" || env.vercelEnv === "preview") {
+    return "PREVIEW / STAGING";
+  }
+  return "LOCAL DEVELOPMENT";
+}
+
+export function isS3StorageConfigured(env?: AppEnv): boolean {
+  const e = env || getEnv();
+  return Boolean(
+    e.PRIVATE_STORAGE_PROVIDER === "s3" &&
+      e.S3_BUCKET.trim() &&
+      e.S3_ACCESS_KEY_ID.trim() &&
+      e.S3_SECRET_ACCESS_KEY.trim() &&
+      !isPlaceholderValue(e.S3_ACCESS_KEY_ID) &&
+      !isPlaceholderValue(e.S3_SECRET_ACCESS_KEY)
+  );
+}

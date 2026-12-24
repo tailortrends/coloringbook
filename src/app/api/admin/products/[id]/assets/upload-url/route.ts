@@ -1,0 +1,120 @@
+import crypto from "node:crypto";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { requireAdmin } from "@/lib/auth/session";
+import { getProductById } from "@/lib/db/repository";
+import { getEnv, isS3StorageConfigured } from "@/lib/env";
+import { sanitizeOriginalFilename } from "@/lib/pdf/validate";
+import { getPrivateStorage } from "@/lib/storage/private-storage";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const uploadUrlSchema = z.object({
+  filename: z.string().min(1).max(200),
+  contentType: z.string().default("application/pdf"),
+  sizeBytes: z.number().int().positive(),
+});
+
+const VERCEL_SAFE_PROXY_BYTES = 4 * 1024 * 1024; // 4 MB safety margin under Vercel 4.5 MB limit
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const diagId = `diag_${crypto.randomBytes(6).toString("hex")}`;
+  const auth = await requireAdmin(request);
+  if (auth instanceof NextResponse) return auth;
+
+  const { id } = await context.params;
+  const product = getProductById(id);
+  if (!product) {
+    return NextResponse.json(
+      { error: "Product not found.", code: "PRODUCT_NOT_FOUND", diagnosticId: diagId },
+      { status: 404 }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json(
+      { error: "Invalid request body.", code: "INVALID_JSON", diagnosticId: diagId },
+      { status: 400 }
+    );
+  }
+
+  const parsed = uploadUrlSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: "Invalid file metadata.", code: "INVALID_METADATA", diagnosticId: diagId },
+      { status: 400 }
+    );
+  }
+
+  const env = getEnv();
+  const maxBytes = env.MAX_PDF_UPLOAD_MB * 1024 * 1024;
+  if (parsed.data.sizeBytes > maxBytes) {
+    return NextResponse.json(
+      {
+        error: `This PDF (${(parsed.data.sizeBytes / (1024 * 1024)).toFixed(1)} MB) exceeds the configured ${env.MAX_PDF_UPLOAD_MB} MB upload limit. Your current active book was not changed.`,
+        code: "FILE_TOO_LARGE",
+        diagnosticId: diagId,
+      },
+      { status: 413 }
+    );
+  }
+
+  const safeName = sanitizeOriginalFilename(parsed.data.filename);
+  if (!safeName.toLowerCase().endsWith(".pdf")) {
+    return NextResponse.json(
+      { error: "Only PDF files are accepted.", code: "INVALID_EXTENSION", diagnosticId: diagId },
+      { status: 400 }
+    );
+  }
+
+  // If private S3/R2 is configured, issue a constrained presigned PUT URL so the browser
+  // uploads large PDFs directly to private object storage (bypassing serverless limits).
+  if (isS3StorageConfigured(env)) {
+    const storage = getPrivateStorage();
+    const storageKey = storage.generateKey(product.slug, "pdf");
+    if (storage.createPresignedPutUrl) {
+      const expiresIn = 600;
+      const uploadUrl = storage.createPresignedPutUrl(storageKey, "application/pdf", expiresIn);
+      return NextResponse.json(
+        {
+          mode: "direct",
+          uploadUrl,
+          storageKey,
+          sanitizedFilename: safeName,
+          expiresIn,
+          diagnosticId: diagId,
+        },
+        { headers: { "Cache-Control": "private, no-store, max-age=0" } }
+      );
+    }
+  }
+
+  // On Vercel Serverless without S3/R2, reject >4 MB cleanly before hitting opaque 413
+  if (env.isVercel && parsed.data.sizeBytes > VERCEL_SAFE_PROXY_BYTES) {
+    return NextResponse.json(
+      {
+        error: `This file (${(parsed.data.sizeBytes / (1024 * 1024)).toFixed(1)} MB) exceeds Vercel's 4.5 MB serverless upload limit. Configure private S3 / Cloudflare R2 storage credentials in Vercel environment variables to enable direct uploads. Your current active book was not changed.`,
+        code: "SERVERLESS_STORAGE_REQUIRED",
+        diagnosticId: diagId,
+        activeAssetChanged: false,
+      },
+      { status: 413 }
+    );
+  }
+
+  return NextResponse.json(
+    {
+      mode: "proxy",
+      sanitizedFilename: safeName,
+      diagnosticId: diagId,
+    },
+    { headers: { "Cache-Control": "private, no-store, max-age=0" } }
+  );
+}

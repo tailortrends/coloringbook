@@ -1,0 +1,323 @@
+import { DatabaseSync } from "node:sqlite";
+import fs from "node:fs";
+import path from "node:path";
+import { getEnv } from "@/lib/env";
+
+let cachedDb: DatabaseSync | null = null;
+let cachedDbPath: string | null = null;
+
+export const INITIAL_PRODUCT_ID = "space-explorers-digital";
+export const INITIAL_PRODUCT_SLUG = "space-explorers";
+
+export const INITIAL_PREVIEW_IMAGES = [
+  {
+    src: "/images/space-explorers/inside_space_missions.jpg",
+    label: "Space Missions",
+    title: "Space Missions Preview Page",
+    caption:
+      "Low-resolution preview featuring Nova and Beep preparing for a cosmic launch. The full downloaded edition includes the complete printable pages.",
+    alt: "Coloring page preview showing Nova the astronaut and Beep the robot near a rocket",
+    fit: "cover" as const,
+    accent: "cyan" as const,
+  },
+  {
+    src: "/images/space-explorers/inside_space_mazes.jpg",
+    label: "Spaceship Maze",
+    title: "Spaceship Engineering Maze Preview",
+    caption:
+      "Low-resolution preview of an activity maze included alongside the coloring adventures.",
+    alt: "Spaceship engineering maze activity page preview",
+    fit: "contain" as const,
+    accent: "gold" as const,
+  },
+  {
+    src: "/images/space-explorers/inside_alien_worlds.jpg",
+    label: "Alien Worlds",
+    title: "Alien Worlds Preview Page",
+    caption:
+      "Low-resolution preview of Nova, Beep, and Zippy exploring a whimsical alien planet.",
+    alt: "Coloring page preview showing Nova, Beep, and Zippy on an alien world",
+    fit: "cover" as const,
+    accent: "violet" as const,
+  },
+];
+
+export function initSchema(db: DatabaseSync): void {
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS products (
+      id TEXT PRIMARY KEY,
+      slug TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      subtitle TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      price_cents INTEGER NOT NULL CHECK (price_cents >= 50),
+      currency TEXT NOT NULL DEFAULT 'usd',
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive', 'draft')),
+      product_type TEXT NOT NULL DEFAULT 'one_time',
+      delivery_type TEXT NOT NULL DEFAULT 'digital_download',
+      cover_image TEXT NOT NULL,
+      gallery_images_json TEXT NOT NULL DEFAULT '[]',
+      preview_images_json TEXT NOT NULL DEFAULT '[]',
+      digital_asset_id TEXT,
+      metadata_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS digital_assets (
+      id TEXT PRIMARY KEY,
+      product_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      original_filename TEXT NOT NULL,
+      storage_provider TEXT NOT NULL DEFAULT 'local',
+      private_storage_key TEXT NOT NULL UNIQUE,
+      mime_type TEXT NOT NULL DEFAULT 'application/pdf',
+      size_bytes INTEGER NOT NULL,
+      checksum TEXT NOT NULL,
+      page_count INTEGER,
+      page_width_pt REAL,
+      page_height_pt REAL,
+      orientation TEXT,
+      is_test_edition INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'ready' CHECK (status IN ('ready', 'archived', 'failed')),
+      uploaded_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS orders (
+      id TEXT PRIMARY KEY,
+      order_number TEXT NOT NULL UNIQUE,
+      product_id TEXT NOT NULL,
+      customer_email TEXT,
+      amount_subtotal INTEGER NOT NULL,
+      amount_tax INTEGER NOT NULL DEFAULT 0,
+      amount_total INTEGER NOT NULL,
+      currency TEXT NOT NULL DEFAULT 'usd',
+      payment_provider TEXT NOT NULL DEFAULT 'stripe',
+      payment_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (payment_status IN ('pending', 'paid', 'payment_failed', 'expired', 'refunded', 'disputed')),
+      fulfillment_status TEXT NOT NULL DEFAULT 'unfulfilled'
+        CHECK (fulfillment_status IN ('unfulfilled', 'fulfilled', 'revoked')),
+      stripe_checkout_session_id TEXT UNIQUE,
+      stripe_payment_intent_id TEXT,
+      environment TEXT NOT NULL DEFAULT 'test' CHECK (environment IN ('test', 'live')),
+      created_at TEXT NOT NULL,
+      paid_at TEXT,
+      refunded_at TEXT,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (product_id) REFERENCES products(id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_orders_email ON orders(customer_email);
+    CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(payment_status);
+    CREATE INDEX IF NOT EXISTS idx_orders_env ON orders(environment);
+
+    CREATE TABLE IF NOT EXISTS download_entitlements (
+      id TEXT PRIMARY KEY,
+      order_id TEXT NOT NULL,
+      digital_asset_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'revoked', 'expired')),
+      access_token_hash TEXT NOT NULL UNIQUE,
+      expires_at TEXT NOT NULL,
+      maximum_downloads INTEGER NOT NULL DEFAULT 10,
+      download_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      revoked_at TEXT,
+      last_downloaded_at TEXT,
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+      FOREIGN KEY (digital_asset_id) REFERENCES digital_assets(id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_entitlements_order ON download_entitlements(order_id);
+
+    CREATE TABLE IF NOT EXISTS download_events (
+      id TEXT PRIMARY KEY,
+      entitlement_id TEXT NOT NULL,
+      order_id TEXT NOT NULL,
+      outcome TEXT NOT NULL,
+      ip_hash TEXT,
+      user_agent TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (entitlement_id) REFERENCES download_entitlements(id) ON DELETE CASCADE,
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS webhook_events (
+      event_id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL DEFAULT 'stripe',
+      event_type TEXT NOT NULL,
+      processing_status TEXT NOT NULL CHECK (processing_status IN ('processed', 'ignored', 'failed')),
+      processed_at TEXT NOT NULL,
+      failure_reason TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS email_deliveries (
+      id TEXT PRIMARY KEY,
+      order_id TEXT,
+      email_type TEXT NOT NULL CHECK (email_type IN ('purchase_confirmation', 'download_recovery', 'owner_notification')),
+      recipient TEXT NOT NULL,
+      delivery_status TEXT NOT NULL CHECK (delivery_status IN ('queued', 'accepted', 'simulated', 'failed')),
+      provider_message_id TEXT,
+      attempt_count INTEGER NOT NULL DEFAULT 1,
+      sent_at TEXT,
+      failure_reason TEXT,
+      created_at TEXT NOT NULL,
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS store_settings (
+      id TEXT PRIMARY KEY,
+      business_name TEXT NOT NULL,
+      legal_entity TEXT NOT NULL,
+      support_email TEXT NOT NULL,
+      store_status TEXT NOT NULL DEFAULT 'open' CHECK (store_status IN ('open', 'maintenance')),
+      checkout_enabled INTEGER NOT NULL DEFAULT 1,
+      download_expiry_days INTEGER NOT NULL DEFAULT 30,
+      max_downloads INTEGER NOT NULL DEFAULT 10,
+      refund_revokes_access INTEGER NOT NULL DEFAULT 1,
+      replacement_asset_behavior TEXT NOT NULL DEFAULT 'original_version'
+        CHECK (replacement_asset_behavior IN ('original_version', 'latest_version')),
+      announcement_banner TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL UNIQUE,
+      admin_email TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_audit_logs (
+      id TEXT PRIMARY KEY,
+      actor_email TEXT NOT NULL,
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL,
+      target_id TEXT,
+      outcome TEXT NOT NULL,
+      detail TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_audit_created ON admin_audit_logs(created_at DESC);
+  `);
+
+  const now = new Date().toISOString();
+
+  // Seed default store settings if missing
+  const existingSettings = db
+    .prepare("SELECT id FROM store_settings WHERE id = 'default'")
+    .get();
+  if (!existingSettings) {
+    db.prepare(
+      `INSERT INTO store_settings (
+        id, business_name, legal_entity, support_email, store_status,
+        checkout_enabled, download_expiry_days, max_downloads,
+        refund_revokes_access, replacement_asset_behavior, announcement_banner, updated_at
+      ) VALUES ('default', ?, ?, ?, 'open', 1, 30, 10, 1, 'original_version', '', ?)`
+    ).run(
+      "TailorMade Coloring Book",
+      "Tailor Trends LLC",
+      "tailormadecoloringbook@gmail.com",
+      now
+    );
+  }
+
+  // Seed initial product if missing
+  const existingProduct = db
+    .prepare("SELECT id FROM products WHERE id = ?")
+    .get(INITIAL_PRODUCT_ID);
+  if (!existingProduct) {
+    db.prepare(
+      `INSERT INTO products (
+        id, slug, title, subtitle, description, price_cents, currency, status,
+        product_type, delivery_type, cover_image, gallery_images_json, preview_images_json,
+        digital_asset_id, metadata_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'usd', 'active', 'one_time', 'digital_download', ?, ?, ?, NULL, ?, ?, ?)`
+    ).run(
+      INITIAL_PRODUCT_ID,
+      INITIAL_PRODUCT_SLUG,
+      "Space Explorers: The Great Cosmic Adventure",
+      "Digital Printable Coloring & Activity Book",
+      "Blast off into a world of astronauts, friendly robots, imaginative planets, and creative space adventures. Download your printable PDF coloring book and print the pages you love at home.",
+      699,
+      "/images/space-explorers/02_cover_upgraded.jpg",
+      JSON.stringify([
+        "/images/space-explorers/02_cover_upgraded.jpg",
+        "/images/space-explorers/03_lifestyle_desk_crayons.jpg",
+        "/images/space-explorers/inside_space_missions.jpg",
+        "/images/space-explorers/inside_space_mazes.jpg",
+        "/images/space-explorers/inside_alien_worlds.jpg",
+      ]),
+      JSON.stringify(INITIAL_PREVIEW_IMAGES),
+      JSON.stringify({
+        characters: [
+          {
+            name: "NOVA",
+            role: "The Brave Astronaut",
+            bio: "Always curious and ready to explore new galaxies with a sketchbook in hand.",
+            image: "/images/space-explorers/crew_nova.jpg",
+            accent: "cyan",
+          },
+          {
+            name: "BEEP",
+            role: "The Friendly Robot",
+            bio: "A helpful problem-solver with a heart of gold and a knack for spaceship mazes.",
+            image: "/images/space-explorers/crew_beep.jpg",
+            accent: "gold",
+          },
+          {
+            name: "ZIPPY",
+            role: "The Playful Alien",
+            bio: "Brings laughter, curiosity, and colorful surprises from distant worlds.",
+            image: "/images/space-explorers/crew_zippy.jpg",
+            accent: "violet",
+          },
+        ],
+        printNote:
+          "Print only the pages you want on standard home printer paper. Actual paper-size compatibility reflects the uploaded digital PDF edition.",
+      }),
+      now,
+      now
+    );
+  }
+}
+
+export function getDb(overridePath?: string): DatabaseSync {
+  const env = getEnv();
+  let rawPath = overridePath || env.SQLITE_DB_PATH;
+  // On Vercel Serverless, /var/task is read-only — fall back to /tmp for Preview smoke tests
+  if (!overridePath && env.isVercel && !path.isAbsolute(rawPath)) {
+    rawPath = path.join("/tmp", "tmcb-preview.sqlite");
+  }
+  const targetPath = path.isAbsolute(rawPath)
+    ? rawPath
+    : path.resolve(process.cwd(), rawPath);
+
+  if (cachedDb && cachedDbPath === targetPath) {
+    return cachedDb;
+  }
+
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  const db = new DatabaseSync(targetPath);
+  initSchema(db);
+  cachedDb = db;
+  cachedDbPath = targetPath;
+  return db;
+}
+
+export function closeDbForTests(): void {
+  if (cachedDb) {
+    try {
+      cachedDb.close();
+    } catch {
+      // Ignore already-closed handle
+    }
+    cachedDb = null;
+    cachedDbPath = null;
+  }
+}

@@ -1,0 +1,38 @@
+import { StorefrontView } from "@/components/StorefrontView";
+import { INITIAL_PRODUCT_SLUG } from "@/lib/db/schema";
+import {
+  getActiveDigitalAssetForProduct,
+  getProductBySlug,
+  getStoreSettings,
+  toPublicAssetSummary,
+} from "@/lib/db/repository";
+import { getEnv } from "@/lib/env";
+
+export const dynamic = "force-dynamic";
+
+export default function HomePage() {
+  const product = getProductBySlug(INITIAL_PRODUCT_SLUG);
+  const settings = getStoreSettings();
+  const env = getEnv();
+
+  if (!product) {
+    return (
+      <main id="main-content" className="page-shell">
+        <div className="container narrow card-surface">
+          <h1>Storefront unavailable</h1>
+          <p>The initial product has not been seeded yet.</p>
+        </div>
+      </main>
+    );
+  }
+
+  const asset = toPublicAssetSummary(getActiveDigitalAssetForProduct(product.id));
+  return (
+    <StorefrontView
+      product={product}
+      asset={asset}
+      settings={settings}
+      showTestBanner={env.stripeMode !== "live"}
+    />
+  );
+}
