@@ -24,7 +24,7 @@ const GENERIC_MESSAGE =
 
 export async function POST(request: Request) {
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
-  const rl = checkRateLimit(`recover:${hashIp(ip) || "local"}`, 5, 10 * 60_000);
+  const rl = await checkRateLimit(`recover:${hashIp(ip) || "local"}`, 5, 10 * 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Too many recovery requests. Please wait a few minutes before trying again." },
@@ -45,17 +45,17 @@ export async function POST(request: Request) {
   }
 
   const email = parsed.data.email.trim().toLowerCase();
-  const paidOrders = findPaidOrdersByEmail(email);
+  const paidOrders = await findPaidOrdersByEmail(email);
 
   // Always return the same generic response to prevent email enumeration
   if (paidOrders.length > 0) {
     const order = paidOrders[0];
-    const product = getProductById(order.productId);
-    const asset = getActiveDigitalAssetForProduct(order.productId);
+    const product = await getProductById(order.productId);
+    const asset = await getActiveDigitalAssetForProduct(order.productId);
     if (product && asset) {
-      const settings = getStoreSettings();
+      const settings = await getStoreSettings();
       const env = getEnv();
-      const issued = issueEntitlementForOrder({
+      const issued = await issueEntitlementForOrder({
         orderId: order.id,
         digitalAssetId: asset.id,
         revokeExisting: true,

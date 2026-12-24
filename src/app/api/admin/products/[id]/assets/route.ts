@@ -44,7 +44,7 @@ export async function POST(
   if (auth instanceof NextResponse) return auth;
 
   const { id } = await context.params;
-  const product = getProductById(id);
+  const product = await getProductById(id);
   if (!product) {
     return errJson(404, "PRODUCT_NOT_FOUND", "Product not found.", diagId);
   }
@@ -65,7 +65,7 @@ export async function POST(
   try {
     formData = await request.formData();
   } catch {
-    recordAdminAuditLog({
+    await recordAdminAuditLog({
       actorEmail: auth.email,
       action: "asset.upload",
       targetType: "product",
@@ -115,7 +115,7 @@ export async function POST(
       err instanceof PdfValidationError
         ? `${err.message} Your current active book was not changed.`
         : "The PDF could not be parsed. Your current active book was not changed.";
-    recordAdminAuditLog({
+    await recordAdminAuditLog({
       actorEmail: auth.email,
       action: "asset.upload",
       targetType: "product",
@@ -134,7 +134,7 @@ export async function POST(
     const exists = await storage.exists(storageKey);
     if (!exists) throw new Error("Stored object verification returned false.");
   } catch {
-    recordAdminAuditLog({
+    await recordAdminAuditLog({
       actorEmail: auth.email,
       action: "asset.upload",
       targetType: "product",
@@ -151,7 +151,7 @@ export async function POST(
   }
 
   try {
-    const asset = createDigitalAsset({
+    const asset = await createDigitalAsset({
       productId: product.id,
       originalFilename: sanitizeOriginalFilename(file.name),
       storageProvider: storage.name,
@@ -167,7 +167,7 @@ export async function POST(
       setActive: activateNow,
     });
 
-    recordAdminAuditLog({
+    await recordAdminAuditLog({
       actorEmail: auth.email,
       action: "asset.upload",
       targetType: "digital_asset",
@@ -183,7 +183,7 @@ export async function POST(
   } catch {
     // Roll back written storage object so failed DB persistence leaves no orphans
     await storage.delete(storageKey).catch(() => {});
-    recordAdminAuditLog({
+    await recordAdminAuditLog({
       actorEmail: auth.email,
       action: "asset.upload",
       targetType: "product",

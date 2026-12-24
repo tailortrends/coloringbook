@@ -29,14 +29,14 @@ export async function GET(
   if (auth instanceof NextResponse) return auth;
 
   const { id } = await context.params;
-  const product = getProductById(id);
+  const product = await getProductById(id);
   if (!product) {
     return NextResponse.json({ error: "Product not found." }, { status: 404 });
   }
   return NextResponse.json({
     product: {
       ...product,
-      assets: listDigitalAssetsForProduct(product.id),
+      assets: await listDigitalAssetsForProduct(product.id),
     },
   });
 }
@@ -64,12 +64,12 @@ export async function PATCH(
     );
   }
 
-  const updated = updateProduct(id, parsed.data);
+  const updated = await updateProduct(id, parsed.data);
   if (!updated) {
     return NextResponse.json({ error: "Product not found." }, { status: 404 });
   }
 
-  recordAdminAuditLog({
+  await recordAdminAuditLog({
     actorEmail: auth.email,
     action: "product.update",
     targetType: "product",
@@ -81,7 +81,7 @@ export async function PATCH(
   return NextResponse.json({
     product: {
       ...updated,
-      assets: listDigitalAssetsForProduct(updated.id),
+      assets: await listDigitalAssetsForProduct(updated.id),
     },
   });
 }

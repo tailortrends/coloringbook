@@ -46,14 +46,14 @@ export function verifySameOrigin(request: Request): boolean {
       return null;
     }
   })();
+  const vercelOrigin = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null;
 
   const allowed = new Set(
-    [envOrigin, reqOrigin, "http://localhost:3000", "http://127.0.0.1:3000"].filter(
+    [envOrigin, reqOrigin, vercelOrigin, "http://localhost:3000", "http://127.0.0.1:3000"].filter(
       (v): v is string => Boolean(v)
     )
   );
 
-  // If browser sends Origin, it must match an allowed origin
   if (origin) {
     return allowed.has(origin);
   }
@@ -64,20 +64,19 @@ export function verifySameOrigin(request: Request): boolean {
       return false;
     }
   }
-  // Allow non-browser same-host API calls (e.g. direct server/curl tests without Origin/Referer)
   return true;
 }
 
-export function createAdminSession(adminEmail: string): {
+export async function createAdminSession(adminEmail: string): Promise<{
   cookieValue: string;
   expiresAt: Date;
-} {
+}> {
   const env = getEnv();
   const rawToken = generateSecureToken(32);
   const tokenHash = hashToken(rawToken, env.ADMIN_SESSION_SECRET);
   const expiresAt = new Date(Date.now() + SESSION_TTL_HOURS * 60 * 60 * 1000);
 
-  createAdminSessionRecord({
+  await createAdminSessionRecord({
     tokenHash,
     adminEmail,
     expiresAt: expiresAt.toISOString(),
@@ -94,17 +93,17 @@ export async function getAuthenticatedAdmin(): Promise<{ email: string } | null>
   return verifyAdminCookieValue(signed);
 }
 
-export function verifyAdminCookieValue(signed: string): { email: string } | null {
+export async function verifyAdminCookieValue(signed: string): Promise<{ email: string } | null> {
   const env = getEnv();
   const rawToken = verifySignedSessionValue(signed, env.ADMIN_SESSION_SECRET);
   if (!rawToken) return null;
 
   const tokenHash = hashToken(rawToken, env.ADMIN_SESSION_SECRET);
-  const session = getAdminSessionByTokenHash(tokenHash);
+  const session = await getAdminSessionByTokenHash(tokenHash);
   if (!session) return null;
 
   if (new Date(session.expiresAt).getTime() <= Date.now()) {
-    deleteAdminSessionByTokenHash(tokenHash);
+    await deleteAdminSessionByTokenHash(tokenHash);
     return null;
   }
 
@@ -119,7 +118,7 @@ export async function destroyAdminSession(): Promise<void> {
   const rawToken = verifySignedSessionValue(signed, env.ADMIN_SESSION_SECRET);
   if (!rawToken) return;
   const tokenHash = hashToken(rawToken, env.ADMIN_SESSION_SECRET);
-  deleteAdminSessionByTokenHash(tokenHash);
+  await deleteAdminSessionByTokenHash(tokenHash);
 }
 
 export async function requireAdmin(

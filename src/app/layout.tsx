@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Fredoka, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
-import { getPublicAppUrl } from "@/lib/env";
+import { getPublicAppUrl, isStagingOrPreview } from "@/lib/env";
 
 const fredoka = Fredoka({
   subsets: ["latin"],
@@ -27,6 +27,9 @@ export const metadata: Metadata = {
   },
   description:
     "Printable digital PDF coloring and activity book: Space Explorers: The Great Cosmic Adventure. $6.99 USD instant digital download. No physical product shipped.",
+  robots: isStagingOrPreview()
+    ? { index: false, follow: false }
+    : { index: true, follow: true },
   openGraph: {
     type: "website",
     siteName: "TailorMade Coloring Book",

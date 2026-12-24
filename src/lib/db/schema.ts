@@ -204,6 +204,32 @@ export function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_audit_created ON admin_audit_logs(created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS upload_intents (
+      id TEXT PRIMARY KEY,
+      product_id TEXT NOT NULL,
+      storage_provider TEXT NOT NULL,
+      storage_key TEXT NOT NULL UNIQUE,
+      original_filename TEXT NOT NULL,
+      expected_size_bytes INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'failed', 'expired')),
+      created_by_email TEXT NOT NULL,
+      diagnostic_id TEXT NOT NULL,
+      failure_reason TEXT,
+      asset_id TEXT,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_upload_intents_expires ON upload_intents(expires_at);
+
+    CREATE TABLE IF NOT EXISTS rate_limits (
+      bucket_key TEXT PRIMARY KEY,
+      count INTEGER NOT NULL,
+      reset_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_rate_limits_reset ON rate_limits(reset_at);
   `);
 
   const now = new Date().toISOString();

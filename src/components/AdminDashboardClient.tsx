@@ -141,6 +141,8 @@ export function AdminDashboardClient() {
   const [envLabel, setEnvLabel] = useState("LOCAL DEVELOPMENT");
   const [stripeMode, setStripeMode] = useState("unconfigured");
   const [emailProvider, setEmailProvider] = useState("local");
+  const [dbDialect, setDbDialect] = useState("sqlite");
+  const [dbPersistent, setDbPersistent] = useState(true);
   const [storageProvider, setStorageProvider] = useState("local");
   const [storagePersistent, setStoragePersistent] = useState(true);
   const [maxUploadMb, setMaxUploadMb] = useState(150);
@@ -214,6 +216,8 @@ export function AdminDashboardClient() {
       envLabel?: string;
       stripeMode: string;
       emailProvider: string;
+      dbDialect?: string;
+      dbPersistent?: boolean;
       storageProvider?: string;
       storagePersistent?: boolean;
       maxUploadMb?: number;
@@ -224,6 +228,8 @@ export function AdminDashboardClient() {
     if (data.envLabel) setEnvLabel(data.envLabel);
     setStripeMode(data.stripeMode);
     setEmailProvider(data.emailProvider);
+    if (data.dbDialect) setDbDialect(data.dbDialect);
+    if (typeof data.dbPersistent === "boolean") setDbPersistent(data.dbPersistent);
     if (data.storageProvider) setStorageProvider(data.storageProvider);
     if (typeof data.storagePersistent === "boolean") setStoragePersistent(data.storagePersistent);
     if (data.maxUploadMb) setMaxUploadMb(data.maxUploadMb);
@@ -440,6 +446,7 @@ export function AdminDashboardClient() {
       });
       const planData = (await planRes.json().catch(() => ({}))) as {
         mode?: "direct" | "proxy";
+        intentId?: string;
         uploadUrl?: string;
         storageKey?: string;
         sanitizedFilename?: string;
@@ -484,6 +491,7 @@ export function AdminDashboardClient() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            intentId: planData.intentId,
             storageKey: planData.storageKey,
             originalFilename: planData.sanitizedFilename || selectedFile.name,
             isTestEdition: uploadIsTest,
@@ -823,7 +831,8 @@ export function AdminDashboardClient() {
   return (
     <>
       <div className="top-banner top-banner-test" role="status">
-        <strong>{envLabel}</strong> • Stripe:{" "}
+        <strong>{envLabel}</strong> • DB:{" "}
+        <strong>{dbDialect.toUpperCase()} ({dbPersistent ? "Persistent" : "Ephemeral"})</strong> • Stripe:{" "}
         <strong>{stripeMode.toUpperCase()}</strong> • Storage:{" "}
         <strong>{storageProvider.toUpperCase()} ({storagePersistent ? "Persistent" : "Ephemeral"})</strong> • Email:{" "}
         <strong>{emailProvider.toUpperCase()}</strong>

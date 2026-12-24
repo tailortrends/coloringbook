@@ -8,7 +8,13 @@ import {
   listRecentActivity,
 } from "@/lib/db/repository";
 import { buildSystemHealthReport } from "@/lib/admin/health";
-import { getEnv, getRuntimeEnvironmentLabel, isS3StorageConfigured } from "@/lib/env";
+import {
+  getEnv,
+  getRuntimeEnvironmentLabel,
+  isPostgresConfigured,
+  isS3StorageConfigured,
+  isVercelBlobConfigured,
+} from "@/lib/env";
 import type { EnvironmentMode } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -22,14 +28,22 @@ export async function GET(request: Request) {
   const envParam = url.searchParams.get("env");
   const environment: EnvironmentMode = envParam === "live" ? "live" : "test";
   const env = getEnv();
-  const settings = getStoreSettings();
-  const metrics = getDashboardMetrics(environment);
-  const products = listProducts().map((p) => ({
-    ...p,
-    assets: listDigitalAssetsForProduct(p.id),
-  }));
-  const recentActivity = listRecentActivity(environment, 15);
+  const settings = await getStoreSettings();
+  const metrics = await getDashboardMetrics(environment);
+  const rawProducts = await listProducts();
+  const products = await Promise.all(
+    rawProducts.map(async (p) => ({
+      ...p,
+      assets: await listDigitalAssetsForProduct(p.id),
+    }))
+  );
+  const recentActivity = await listRecentActivity(environment, 15);
   const health = await buildSystemHealthReport();
+  const storageProvider = isVercelBlobConfigured(env)
+    ? "vercel_blob"
+    : isS3StorageConfigured(env)
+      ? "s3"
+      : "local";
 
   return NextResponse.json(
     {
@@ -37,10 +51,12 @@ export async function GET(request: Request) {
       envLabel: getRuntimeEnvironmentLabel(settings.checkoutEnabled),
       appEnv: env.APP_ENV,
       isVercel: env.isVercel,
+      dbDialect: isPostgresConfigured(env) ? "postgres" : "sqlite",
+      dbPersistent: isPostgresConfigured(env) || !env.isVercel,
       stripeMode: env.stripeMode,
       emailProvider: env.EMAIL_PROVIDER,
-      storageProvider: isS3StorageConfigured(env) ? "s3" : "local",
-      storagePersistent: isS3StorageConfigured(env) || !env.isVercel,
+      storageProvider,
+      storagePersistent: storageProvider !== "local" || !env.isVercel,
       maxUploadMb: env.MAX_PDF_UPLOAD_MB,
       metrics,
       products,

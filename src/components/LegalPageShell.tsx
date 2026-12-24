@@ -2,14 +2,14 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { getStoreSettings } from "@/lib/db/repository";
 
-export function LegalPageShell({
+export async function LegalPageShell({
   title,
   children,
 }: {
   title: string;
   children: React.ReactNode;
 }) {
-  const settings = getStoreSettings();
+  const settings = await getStoreSettings();
   return (
     <>
       <SiteHeader announcement={settings.announcementBanner} />

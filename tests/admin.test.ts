@@ -52,6 +52,8 @@ beforeEach(() => {
   process.env.APP_ENV = "test";
   process.env.PUBLIC_APP_URL = "http://localhost:3000";
   process.env.ALLOW_LIVE_STRIPE = "false";
+  process.env.DATABASE_URL = "";
+  process.env.PRIVATE_STORAGE_PROVIDER = "local";
   process.env.STRIPE_SECRET_KEY = "sk_test_dummy_admin_unit";
   process.env.STRIPE_WEBHOOK_SECRET = "whsec_dummy_admin_unit";
   process.env.SQLITE_DB_PATH = dbFile;
@@ -88,10 +90,10 @@ describe("Admin auth & env validation", () => {
     expect(() => getEnv()).toThrow(ConfigValidationError);
   });
 
-  it("creates, verifies, and rejects tampered admin session cookies", () => {
-    const { cookieValue } = createAdminSession("owner@example.com");
-    expect(verifyAdminCookieValue(cookieValue)?.email).toBe("owner@example.com");
-    expect(verifyAdminCookieValue(`${cookieValue}tampered`)).toBeNull();
+  it("creates, verifies, and rejects tampered admin session cookies", async () => {
+    const { cookieValue } = await createAdminSession("owner@example.com");
+    expect((await verifyAdminCookieValue(cookieValue))?.email).toBe("owner@example.com");
+    expect(await verifyAdminCookieValue(`${cookieValue}tampered`)).toBeNull();
   });
 
   it("enforces same-origin CSRF check on mutating requests", () => {
@@ -109,21 +111,21 @@ describe("Admin auth & env validation", () => {
 });
 
 describe("Orders pagination, redaction, customers, downloads & emails", () => {
-  it("paginates, filters, redacts Stripe IDs, and aggregates customers accurately", () => {
-    const o1 = createPendingOrder({
+  it("paginates, filters, redacts Stripe IDs, and aggregates customers accurately", async () => {
+    const o1 = await createPendingOrder({
       productId: INITIAL_PRODUCT_ID,
       amountSubtotal: 699,
       stripeCheckoutSessionId: "cs_test_11112222333344445555",
       environment: "test",
       customerEmail: "alice@example.com",
     });
-    updateOrderStatus(o1.id, {
+    await updateOrderStatus(o1.id, {
       paymentStatus: "paid",
       fulfillmentStatus: "fulfilled",
       stripePaymentIntentId: "pi_test_9999888877776666",
       paidAt: new Date().toISOString(),
     });
-    createPendingOrder({
+    await createPendingOrder({
       productId: INITIAL_PRODUCT_ID,
       amountSubtotal: 699,
       stripeCheckoutSessionId: "cs_test_aaaaBBBBccccDDDD",
@@ -131,31 +133,31 @@ describe("Orders pagination, redaction, customers, downloads & emails", () => {
       customerEmail: "bob@example.com",
     });
 
-    const page1 = listOrdersPaginated({ environment: "test", page: 1, pageSize: 1 });
+    const page1 = await listOrdersPaginated({ environment: "test", page: 1, pageSize: 1 });
     expect(page1.total).toBe(2);
     expect(page1.totalPages).toBe(2);
     expect(page1.orders[0].stripeCheckoutSessionId).toBeNull();
     expect(redactStripeId("cs_test_11112222333344445555")).toBe("cs_test_1111…5555");
 
-    const paidOnly = listOrdersPaginated({ environment: "test", status: "paid" });
+    const paidOnly = await listOrdersPaginated({ environment: "test", status: "paid" });
     expect(paidOnly.total).toBe(1);
     expect(paidOnly.orders[0].orderNumber).toBe(o1.orderNumber);
 
-    const customers = listCustomers({ environment: "test", search: "alice" });
+    const customers = await listCustomers({ environment: "test", search: "alice" });
     expect(customers).toHaveLength(1);
     expect(customers[0].paidOrderCount).toBe(1);
     expect(customers[0].totalSpentCents).toBe(699);
 
-    recordEmailDelivery({
+    await recordEmailDelivery({
       orderId: o1.id,
       emailType: "purchase_confirmation",
       recipient: "alice@example.com",
       deliveryStatus: "simulated",
     });
-    const emailDiag = getEmailDiagnostics();
+    const emailDiag = await getEmailDiagnostics();
     expect(emailDiag.deliveries[0].deliveryStatus).toBe("simulated");
 
-    const dlDiag = getDownloadDiagnostics("test");
+    const dlDiag = await getDownloadDiagnostics("test");
     expect(dlDiag.paidWithoutDownload).toBe(1);
   });
 });
@@ -167,7 +169,7 @@ describe("Candidate PDF workflow, activation & deletion guard", () => {
     const meta1 = await validatePdfBuffer(pdf1, "application/pdf");
     const k1 = storage.generateKey("space-explorers", "pdf");
     await storage.put(k1, pdf1);
-    const v1 = createDigitalAsset({
+    const v1 = await createDigitalAsset({
       productId: INITIAL_PRODUCT_ID,
       originalFilename: "v1.pdf",
       storageProvider: "local",
@@ -181,7 +183,7 @@ describe("Candidate PDF workflow, activation & deletion guard", () => {
     const meta2 = await validatePdfBuffer(pdf2, "application/pdf");
     const k2 = storage.generateKey("space-explorers", "pdf");
     await storage.put(k2, pdf2);
-    const v2 = createDigitalAsset({
+    const v2 = await createDigitalAsset({
       productId: INITIAL_PRODUCT_ID,
       originalFilename: "v2-candidate.pdf",
       storageProvider: "local",
@@ -192,27 +194,27 @@ describe("Candidate PDF workflow, activation & deletion guard", () => {
     });
 
     // Candidate does NOT overwrite active v1
-    expect(getProductById(INITIAL_PRODUCT_ID)?.digitalAssetId).toBe(v1.id);
+    expect((await getProductById(INITIAL_PRODUCT_ID))?.digitalAssetId).toBe(v1.id);
 
     // Reference v1 from a customer entitlement
-    const ord = createPendingOrder({
+    const ord = await createPendingOrder({
       productId: INITIAL_PRODUCT_ID,
       amountSubtotal: 699,
       environment: "test",
     });
-    const ent = issueEntitlementForOrder({ orderId: ord.id, digitalAssetId: v1.id });
-    recordDownloadEvent({ entitlementId: ent.entitlement.id, orderId: ord.id, outcome: "allowed" });
+    const ent = await issueEntitlementForOrder({ orderId: ord.id, digitalAssetId: v1.id });
+    await recordDownloadEvent({ entitlementId: ent.entitlement.id, orderId: ord.id, outcome: "allowed" });
 
     // Explicit activation switches active to v2
-    activateDigitalAsset(INITIAL_PRODUCT_ID, v2.id);
-    expect(getProductById(INITIAL_PRODUCT_ID)?.digitalAssetId).toBe(v2.id);
-    expect(countEntitlementsReferencingAsset(v1.id)).toBe(1);
-    expect(countEntitlementsReferencingAsset(v2.id)).toBe(0);
+    await activateDigitalAsset(INITIAL_PRODUCT_ID, v2.id);
+    expect((await getProductById(INITIAL_PRODUCT_ID))?.digitalAssetId).toBe(v2.id);
+    expect(await countEntitlementsReferencingAsset(v1.id)).toBe(1);
+    expect(await countEntitlementsReferencingAsset(v2.id)).toBe(0);
 
     // Delete works for unreferenced inactive candidate after switching back
-    activateDigitalAsset(INITIAL_PRODUCT_ID, v1.id);
-    deleteDigitalAssetRecord(v2.id);
-    expect(getProductById(INITIAL_PRODUCT_ID)?.digitalAssetId).toBe(v1.id);
+    await activateDigitalAsset(INITIAL_PRODUCT_ID, v1.id);
+    await deleteDigitalAssetRecord(v2.id);
+    expect((await getProductById(INITIAL_PRODUCT_ID))?.digitalAssetId).toBe(v1.id);
   });
 });
 
@@ -233,7 +235,7 @@ describe("System health & audit logs", () => {
     expect(report.summary.localReady).toBe(false);
     expect(report.summary.productionReady).toBe(false);
 
-    recordAdminAuditLog({
+    await recordAdminAuditLog({
       actorEmail: "owner@example.com",
       action: "asset.upload",
       targetType: "digital_asset",
@@ -241,7 +243,7 @@ describe("System health & audit logs", () => {
       outcome: "success",
       detail: "v2 uploaded",
     });
-    expect(listRecentAuditLogs(5)[0].action).toBe("asset.upload");
+    expect((await listRecentAuditLogs(5))[0].action).toBe("asset.upload");
   });
 
   it("generates AWS SigV4 presigned PUT URLs, rejects malformed PDFs with codes, and reports accurate env labels", async () => {
@@ -274,6 +276,8 @@ describe("System health & audit logs", () => {
     process.env.APP_ENV = "staging";
     expect(getRuntimeEnvironmentLabel(true)).toBe("PREVIEW / STAGING");
     process.env.APP_ENV = "production";
+    process.env.DATABASE_URL = "postgres://user:pass@localhost:5432/db";
+    process.env.PRIVATE_STORAGE_PROVIDER = "vercel_blob";
     process.env.STRIPE_SECRET_KEY = "";
     process.env.DOWNLOAD_TOKEN_SECRET = "p".repeat(40);
     process.env.ADMIN_SESSION_SECRET = "q".repeat(40);

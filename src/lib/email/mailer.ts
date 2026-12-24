@@ -177,7 +177,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Ema
 
       if (!response.ok) {
         const errBody = await response.text().catch(() => "Unknown error");
-        return recordEmailDelivery({
+        return await recordEmailDelivery({
           orderId: input.orderId,
           emailType: input.emailType,
           recipient: input.to,
@@ -187,7 +187,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Ema
       }
 
       const data = (await response.json()) as { id?: string };
-      return recordEmailDelivery({
+      return await recordEmailDelivery({
         orderId: input.orderId,
         emailType: input.emailType,
         recipient: input.to,
@@ -195,7 +195,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Ema
         providerMessageId: data.id || null,
       });
     } catch (err: unknown) {
-      return recordEmailDelivery({
+      return await recordEmailDelivery({
         orderId: input.orderId,
         emailType: input.emailType,
         recipient: input.to,
@@ -207,29 +207,31 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Ema
 
   // Local simulation mode (no external email sent, no charges incurred)
   try {
-    const outboxDir = path.resolve(process.cwd(), ".local-outbox");
-    await fs.mkdir(outboxDir, { recursive: true });
     const msgId = `local_${crypto.randomUUID()}`;
-    const base = `${new Date().toISOString().replace(/[:.]/g, "-")}_${input.emailType}_${msgId}`;
-    await fs.writeFile(
-      path.join(outboxDir, `${base}.json`),
-      JSON.stringify(
-        {
-          id: msgId,
-          emailType: input.emailType,
-          to: input.to,
-          subject: input.subject,
-          createdAt: new Date().toISOString(),
-          note: "Simulated local email delivery. Configure RESEND_API_KEY and EMAIL_PROVIDER=resend to send real emails.",
-        },
-        null,
-        2
-      ),
-      { mode: 0o600 }
-    );
-    await fs.writeFile(path.join(outboxDir, `${base}.html`), input.html, { mode: 0o600 });
+    if (!env.isVercel) {
+      const outboxDir = path.resolve(process.cwd(), ".local-outbox");
+      await fs.mkdir(outboxDir, { recursive: true });
+      const base = `${new Date().toISOString().replace(/[:.]/g, "-")}_${input.emailType}_${msgId}`;
+      await fs.writeFile(
+        path.join(outboxDir, `${base}.json`),
+        JSON.stringify(
+          {
+            id: msgId,
+            emailType: input.emailType,
+            to: input.to,
+            subject: input.subject,
+            createdAt: new Date().toISOString(),
+            note: "Simulated local email delivery. Configure RESEND_API_KEY and EMAIL_PROVIDER=resend to send real emails.",
+          },
+          null,
+          2
+        ),
+        { mode: 0o600 }
+      );
+      await fs.writeFile(path.join(outboxDir, `${base}.html`), input.html, { mode: 0o600 });
+    }
 
-    return recordEmailDelivery({
+    return await recordEmailDelivery({
       orderId: input.orderId,
       emailType: input.emailType,
       recipient: input.to,
@@ -237,7 +239,7 @@ export async function sendTransactionalEmail(input: SendEmailInput): Promise<Ema
       providerMessageId: msgId,
     });
   } catch (err: unknown) {
-    return recordEmailDelivery({
+    return await recordEmailDelivery({
       orderId: input.orderId,
       emailType: input.emailType,
       recipient: input.to,

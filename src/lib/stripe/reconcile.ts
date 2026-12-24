@@ -45,10 +45,9 @@ export async function reconcileCheckoutSessionObject(
   session: Stripe.Checkout.Session,
   source: "webhook" | "status_reconcile"
 ): Promise<ReconcileResult> {
-  // Match strictly on checkout session ID; metadata fallback only if mapped to the same session ID
-  let order = getOrderBySessionId(session.id);
+  let order = await getOrderBySessionId(session.id);
   if (!order && session.metadata?.orderId) {
-    const candidate = getOrderById(session.metadata.orderId);
+    const candidate = await getOrderById(session.metadata.orderId);
     if (candidate && (!candidate.stripeCheckoutSessionId || candidate.stripeCheckoutSessionId === session.id)) {
       order = candidate;
     }
@@ -62,7 +61,6 @@ export async function reconcileCheckoutSessionObject(
     };
   }
 
-  // Enforce test/live environment isolation
   const sessionIsLive = Boolean(session.livemode);
   const orderIsLive = order.environment === "live";
   if (sessionIsLive !== orderIsLive) {
@@ -73,7 +71,6 @@ export async function reconcileCheckoutSessionObject(
     };
   }
 
-  // Never overwrite terminal post-payment states with delayed events
   if (order.paymentStatus === "refunded" || order.paymentStatus === "disputed") {
     return {
       outcome: "terminal_protected",
@@ -82,10 +79,9 @@ export async function reconcileCheckoutSessionObject(
     };
   }
 
-  // Handle expired sessions safely
   if (session.status === "expired") {
     if (order.paymentStatus === "pending") {
-      const updated = updateOrderStatus(order.id, { paymentStatus: "expired" });
+      const updated = await updateOrderStatus(order.id, { paymentStatus: "expired" });
       return {
         outcome: "expired",
         order: updated || order,
@@ -99,7 +95,6 @@ export async function reconcileCheckoutSessionObject(
     };
   }
 
-  // Only fulfill when Stripe authoritatively confirms payment_status === 'paid'
   if (session.payment_status !== "paid") {
     return {
       outcome: "still_pending",
@@ -108,7 +103,6 @@ export async function reconcileCheckoutSessionObject(
     };
   }
 
-  // Authoritative currency & amount verification
   const paidCurrency = (session.currency || "").toLowerCase();
   const paidAmountTotal = session.amount_total ?? 0;
   const paidTax = session.total_details?.amount_tax ?? 0;
@@ -126,13 +120,12 @@ export async function reconcileCheckoutSessionObject(
     };
   }
 
-  const asset = getActiveDigitalAssetForProduct(order.productId);
+  const asset = await getActiveDigitalAssetForProduct(order.productId);
   const customerEmail =
     session.customer_details?.email || session.customer_email || order.customerEmail;
   const paymentIntentId = extractPaymentIntentId(session.payment_intent);
 
-  // Atomic DB persistence BEFORE any optional email side-effects
-  const fulfilled = fulfillOrderAtomically({
+  const fulfilled = await fulfillOrderAtomically({
     orderId: order.id,
     customerEmail,
     stripePaymentIntentId: paymentIntentId,
@@ -161,16 +154,14 @@ export async function reconcileCheckoutSessionObject(
     };
   }
 
-  // Send confirmation email ONLY once when we issued the initial entitlement (or none sent yet)
-  // Wrapped so email failure NEVER blocks or rolls back the paid order state.
   if (fulfilled.rawToken) {
     const env = getEnv();
-    const settings = getStoreSettings();
-    const product = getProductById(fulfilled.order.productId);
+    const settings = await getStoreSettings();
+    const product = await getProductById(fulfilled.order.productId);
     const productTitle = product?.title || "Space Explorers: The Great Cosmic Adventure";
     const downloadPageUrl = `${env.PUBLIC_APP_URL}/download/${fulfilled.rawToken}`;
 
-    if (customerEmail && !hasSuccessfulEmailDelivery(fulfilled.order.id, "purchase_confirmation")) {
+    if (customerEmail && !(await hasSuccessfulEmailDelivery(fulfilled.order.id, "purchase_confirmation"))) {
       try {
         const tpl = renderPurchaseEmail({
           productTitle,
@@ -187,7 +178,7 @@ export async function reconcileCheckoutSessionObject(
           ...tpl,
         });
       } catch (err: unknown) {
-        recordEmailDelivery({
+        await recordEmailDelivery({
           orderId: fulfilled.order.id,
           emailType: "purchase_confirmation",
           recipient: customerEmail,
@@ -199,7 +190,7 @@ export async function reconcileCheckoutSessionObject(
 
     if (
       env.OWNER_NOTIFICATION_EMAIL &&
-      !hasSuccessfulEmailDelivery(fulfilled.order.id, "owner_notification")
+      !(await hasSuccessfulEmailDelivery(fulfilled.order.id, "owner_notification"))
     ) {
       try {
         const ownerTpl = renderOwnerOrderEmail({

@@ -18,7 +18,7 @@ export async function POST(
   if (auth instanceof NextResponse) return auth;
 
   const { id } = await context.params;
-  const existing = getDigitalAssetById(id);
+  const existing = await getDigitalAssetById(id);
   if (!existing) {
     return NextResponse.json({ error: "Digital asset not found." }, { status: 404 });
   }
@@ -32,12 +32,12 @@ export async function POST(
     );
   }
 
-  const activated = activateDigitalAsset(existing.productId, existing.id);
+  const activated = await activateDigitalAsset(existing.productId, existing.id);
   if (!activated) {
     return NextResponse.json({ error: "Could not activate digital asset." }, { status: 400 });
   }
 
-  recordAdminAuditLog({
+  await recordAdminAuditLog({
     actorEmail: auth.email,
     action: "asset.activate",
     targetType: "digital_asset",

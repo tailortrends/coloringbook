@@ -26,8 +26,7 @@ function getPaymentIntentId(value: string | Stripe.PaymentIntent | null | undefi
 export async function processStripeWebhookEvent(
   event: Stripe.Event
 ): Promise<WebhookProcessResult> {
-  // Idempotency check
-  const already = getWebhookEvent(event.id);
+  const already = await getWebhookEvent(event.id);
   if (already) {
     return {
       status: "duplicate",
@@ -37,7 +36,7 @@ export async function processStripeWebhookEvent(
     };
   }
 
-  const settings = getStoreSettings();
+  const settings = await getStoreSettings();
 
   try {
     switch (event.type) {
@@ -48,7 +47,7 @@ export async function processStripeWebhookEvent(
         const result = await reconcileCheckoutSessionObject(session, "webhook");
 
         if (result.outcome === "mismatch" || result.outcome === "missing_asset") {
-          recordWebhookEvent({
+          await recordWebhookEvent({
             eventId: event.id,
             eventType: event.type,
             processingStatus: "failed",
@@ -63,7 +62,7 @@ export async function processStripeWebhookEvent(
         }
 
         if (result.outcome === "not_found" || result.outcome === "still_pending") {
-          recordWebhookEvent({
+          await recordWebhookEvent({
             eventId: event.id,
             eventType: event.type,
             processingStatus: "ignored",
@@ -77,7 +76,7 @@ export async function processStripeWebhookEvent(
           };
         }
 
-        recordWebhookEvent({
+        await recordWebhookEvent({
           eventId: event.id,
           eventType: event.type,
           processingStatus: "processed",
@@ -93,14 +92,13 @@ export async function processStripeWebhookEvent(
       case "checkout.session.async_payment_failed": {
         const session = event.data.object as Stripe.Checkout.Session;
         const order =
-          getOrderBySessionId(session.id) ||
-          (session.metadata?.orderId ? getOrderById(session.metadata.orderId) : null);
+          (await getOrderBySessionId(session.id)) ||
+          (session.metadata?.orderId ? await getOrderById(session.metadata.orderId) : null);
 
-        // Only move pending -> payment_failed; never overwrite paid/refunded/disputed
         if (order && order.paymentStatus === "pending") {
-          updateOrderStatus(order.id, { paymentStatus: "payment_failed" });
+          await updateOrderStatus(order.id, { paymentStatus: "payment_failed" });
         }
-        recordWebhookEvent({
+        await recordWebhookEvent({
           eventId: event.id,
           eventType: event.type,
           processingStatus: "processed",
@@ -115,11 +113,11 @@ export async function processStripeWebhookEvent(
 
       case "payment_intent.payment_failed": {
         const intent = event.data.object as Stripe.PaymentIntent;
-        const order = getOrderByPaymentIntentId(intent.id);
+        const order = await getOrderByPaymentIntentId(intent.id);
         if (order && order.paymentStatus === "pending") {
-          updateOrderStatus(order.id, { paymentStatus: "payment_failed" });
+          await updateOrderStatus(order.id, { paymentStatus: "payment_failed" });
         }
-        recordWebhookEvent({
+        await recordWebhookEvent({
           eventId: event.id,
           eventType: event.type,
           processingStatus: "processed",
@@ -135,18 +133,18 @@ export async function processStripeWebhookEvent(
       case "charge.refunded": {
         const charge = event.data.object as Stripe.Charge;
         const piId = getPaymentIntentId(charge.payment_intent);
-        const order = piId ? getOrderByPaymentIntentId(piId) : null;
+        const order = piId ? await getOrderByPaymentIntentId(piId) : null;
         if (order && charge.refunded) {
-          updateOrderStatus(order.id, {
+          await updateOrderStatus(order.id, {
             paymentStatus: "refunded",
             fulfillmentStatus: settings.refundRevokesAccess ? "revoked" : order.fulfillmentStatus,
             refundedAt: new Date().toISOString(),
           });
           if (settings.refundRevokesAccess) {
-            revokeEntitlementsForOrder(order.id);
+            await revokeEntitlementsForOrder(order.id);
           }
         }
-        recordWebhookEvent({
+        await recordWebhookEvent({
           eventId: event.id,
           eventType: event.type,
           processingStatus: "processed",
@@ -162,11 +160,11 @@ export async function processStripeWebhookEvent(
       case "charge.dispute.created": {
         const dispute = event.data.object as Stripe.Dispute;
         const piId = getPaymentIntentId(dispute.payment_intent);
-        const order = piId ? getOrderByPaymentIntentId(piId) : null;
+        const order = piId ? await getOrderByPaymentIntentId(piId) : null;
         if (order) {
-          updateOrderStatus(order.id, { paymentStatus: "disputed" });
+          await updateOrderStatus(order.id, { paymentStatus: "disputed" });
         }
-        recordWebhookEvent({
+        await recordWebhookEvent({
           eventId: event.id,
           eventType: event.type,
           processingStatus: "processed",
@@ -180,7 +178,7 @@ export async function processStripeWebhookEvent(
       }
 
       default: {
-        recordWebhookEvent({
+        await recordWebhookEvent({
           eventId: event.id,
           eventType: event.type,
           processingStatus: "ignored",
@@ -195,7 +193,7 @@ export async function processStripeWebhookEvent(
     }
   } catch (err: unknown) {
     const reason = err instanceof Error ? err.message.slice(0, 200) : "Unexpected webhook error";
-    recordWebhookEvent({
+    await recordWebhookEvent({
       eventId: event.id,
       eventType: event.type,
       processingStatus: "failed",

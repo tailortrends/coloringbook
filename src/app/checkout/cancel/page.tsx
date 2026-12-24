@@ -9,8 +9,10 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function CheckoutCancelPage() {
-  const settings = getStoreSettings();
+export const dynamic = "force-dynamic";
+
+export default async function CheckoutCancelPage() {
+  const settings = await getStoreSettings();
   return (
     <>
       <SiteHeader announcement={settings.announcementBanner} />

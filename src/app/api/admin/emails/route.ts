@@ -11,7 +11,7 @@ export async function GET(request: Request) {
   if (auth instanceof NextResponse) return auth;
 
   const env = getEnv();
-  const diagnostics = getEmailDiagnostics();
+  const diagnostics = await getEmailDiagnostics();
   const resendReady =
     env.EMAIL_PROVIDER === "resend" &&
     Boolean(env.RESEND_API_KEY) &&

@@ -22,7 +22,7 @@ const checkoutSchema = z.object({
 
 export async function POST(request: Request) {
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
-  const rl = checkRateLimit(`checkout:${hashIp(ip) || "local"}`, 20, 60_000);
+  const rl = await checkRateLimit(`checkout:${hashIp(ip) || "local"}`, 20, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Too many checkout requests. Please wait a moment and try again." },
@@ -43,7 +43,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "A valid productId is required." }, { status: 400 });
   }
 
-  const settings = getStoreSettings();
+  const settings = await getStoreSettings();
   if (settings.storeStatus === "maintenance" || !settings.checkoutEnabled) {
     return NextResponse.json(
       { error: "Checkout is temporarily unavailable. Please try again shortly." },
@@ -51,12 +51,12 @@ export async function POST(request: Request) {
     );
   }
 
-  const product = getProductById(parsed.data.productId);
+  const product = await getProductById(parsed.data.productId);
   if (!product || product.status !== "active") {
     return NextResponse.json({ error: "This product is not currently available for purchase." }, { status: 404 });
   }
 
-  const activeAsset = getActiveDigitalAssetForProduct(product.id);
+  const activeAsset = await getActiveDigitalAssetForProduct(product.id);
   if (!activeAsset || activeAsset.status !== "ready") {
     return NextResponse.json(
       { error: "The digital file for this product is not ready for fulfillment yet." },
@@ -87,7 +87,7 @@ export async function POST(request: Request) {
   }
 
   const environmentMode = env.stripeMode === "live" ? "live" : "test";
-  const order = createPendingOrder({
+  const order = await createPendingOrder({
     productId: product.id,
     amountSubtotal: product.priceCents,
     currency: product.currency,
@@ -124,14 +124,14 @@ export async function POST(request: Request) {
     });
 
     if (!session.url) {
-      updateOrderStatus(order.id, { paymentStatus: "payment_failed" });
+      await updateOrderStatus(order.id, { paymentStatus: "payment_failed" });
       return NextResponse.json(
         { error: "Unable to initiate Stripe Checkout URL." },
         { status: 502 }
       );
     }
 
-    attachStripeSessionToOrder(order.id, session.id);
+    await attachStripeSessionToOrder(order.id, session.id);
 
     return NextResponse.json({
       checkoutUrl: session.url,
@@ -141,7 +141,7 @@ export async function POST(request: Request) {
     });
   } catch (err: unknown) {
     console.error("[checkout/session] Failed to create Stripe Checkout session:", err instanceof Error ? err.message : "unknown");
-    updateOrderStatus(order.id, { paymentStatus: "payment_failed" });
+    await updateOrderStatus(order.id, { paymentStatus: "payment_failed" });
     return NextResponse.json(
       { error: "Could not start checkout right now. Please try again." },
       { status: 502 }

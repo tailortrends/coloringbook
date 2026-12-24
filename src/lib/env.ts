@@ -9,14 +9,17 @@ const envSchema = z.object({
   STRIPE_WEBHOOK_SECRET: z.string().default(""),
   STRIPE_PRODUCT_ID: z.string().default(""),
   STRIPE_PRICE_ID: z.string().default(""),
+  DATABASE_URL: z.string().default(""),
   SQLITE_DB_PATH: z.string().default(".data/store.sqlite"),
-  PRIVATE_STORAGE_PROVIDER: z.enum(["local", "s3"]).default("local"),
+  PRIVATE_STORAGE_PROVIDER: z.enum(["local", "s3", "vercel_blob"]).default("local"),
   PRIVATE_STORAGE_DIR: z.string().default(".private-storage"),
   S3_BUCKET: z.string().default(""),
   S3_REGION: z.string().default("auto"),
   S3_ENDPOINT: z.string().default(""),
   S3_ACCESS_KEY_ID: z.string().default(""),
   S3_SECRET_ACCESS_KEY: z.string().default(""),
+  S3_FORCE_PATH_STYLE: z.enum(["true", "false"]).default("true"),
+  BLOB_READ_WRITE_TOKEN: z.string().default(""),
   MAX_PDF_UPLOAD_MB: z.coerce.number().int().min(1).max(500).default(150),
   EMAIL_PROVIDER: z.enum(["local", "resend"]).default("local"),
   RESEND_API_KEY: z.string().default(""),
@@ -100,6 +103,7 @@ export function getEnv(): AppEnv {
     STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET || "",
     STRIPE_PRODUCT_ID: process.env.STRIPE_PRODUCT_ID || "",
     STRIPE_PRICE_ID: process.env.STRIPE_PRICE_ID || "",
+    DATABASE_URL: process.env.DATABASE_URL || "",
     SQLITE_DB_PATH: process.env.SQLITE_DB_PATH || ".data/store.sqlite",
     PRIVATE_STORAGE_PROVIDER: process.env.PRIVATE_STORAGE_PROVIDER || "local",
     PRIVATE_STORAGE_DIR: process.env.PRIVATE_STORAGE_DIR || ".private-storage",
@@ -108,6 +112,8 @@ export function getEnv(): AppEnv {
     S3_ENDPOINT: process.env.S3_ENDPOINT || "",
     S3_ACCESS_KEY_ID: process.env.S3_ACCESS_KEY_ID || "",
     S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY || "",
+    S3_FORCE_PATH_STYLE: process.env.S3_FORCE_PATH_STYLE || "true",
+    BLOB_READ_WRITE_TOKEN: process.env.BLOB_READ_WRITE_TOKEN || "",
     MAX_PDF_UPLOAD_MB: process.env.MAX_PDF_UPLOAD_MB || "150",
     EMAIL_PROVIDER: process.env.EMAIL_PROVIDER || (process.env.RESEND_API_KEY ? "resend" : "local"),
     RESEND_API_KEY: process.env.RESEND_API_KEY || "",
@@ -138,6 +144,14 @@ export function getEnv(): AppEnv {
     );
   }
 
+  const envObj: AppEnv = {
+    ...data,
+    PUBLIC_APP_URL: data.PUBLIC_APP_URL.replace(/\/+$/, ""),
+    stripeMode: isLiveKey ? "live" : isTestKey ? "test" : "unconfigured",
+    isVercel,
+    vercelEnv,
+  };
+
   if (data.APP_ENV === "production") {
     if (isPlaceholderValue(data.DOWNLOAD_TOKEN_SECRET) || data.DOWNLOAD_TOKEN_SECRET.length < 32) {
       throw new ConfigValidationError(
@@ -149,25 +163,34 @@ export function getEnv(): AppEnv {
         "ADMIN_SESSION_SECRET must be a strong non-placeholder secret (32+ chars) in production."
       );
     }
+    if (!isPostgresConfigured(envObj)) {
+      throw new ConfigValidationError(
+        "DATABASE_URL (PostgreSQL) is required in production. SQLite fallback is disabled in production."
+      );
+    }
+    if (data.PRIVATE_STORAGE_PROVIDER === "local") {
+      throw new ConfigValidationError(
+        "Persistent private object storage (s3 or vercel_blob) is required in production."
+      );
+    }
   }
 
-  const stripeMode: AppEnv["stripeMode"] = isLiveKey
-    ? "live"
-    : isTestKey
-      ? "test"
-      : "unconfigured";
-
-  return {
-    ...data,
-    PUBLIC_APP_URL: data.PUBLIC_APP_URL.replace(/\/+$/, ""),
-    stripeMode,
-    isVercel,
-    vercelEnv,
-  };
+  return envObj;
 }
 
 export function getPublicAppUrl(): string {
   return getEnv().PUBLIC_APP_URL;
+}
+
+export function isPostgresConfigured(env?: AppEnv): boolean {
+  const e = env || getEnv();
+  const url = e.DATABASE_URL.trim().toLowerCase();
+  return url.startsWith("postgres://") || url.startsWith("postgresql://");
+}
+
+export function isStagingOrPreview(env?: AppEnv): boolean {
+  const e = env || getEnv();
+  return e.APP_ENV !== "production" || e.vercelEnv === "preview";
 }
 
 export function getRuntimeEnvironmentLabel(checkoutEnabled = true): string {
@@ -195,5 +218,14 @@ export function isS3StorageConfigured(env?: AppEnv): boolean {
       e.S3_SECRET_ACCESS_KEY.trim() &&
       !isPlaceholderValue(e.S3_ACCESS_KEY_ID) &&
       !isPlaceholderValue(e.S3_SECRET_ACCESS_KEY)
+  );
+}
+
+export function isVercelBlobConfigured(env?: AppEnv): boolean {
+  const e = env || getEnv();
+  return Boolean(
+    e.PRIVATE_STORAGE_PROVIDER === "vercel_blob" &&
+      e.BLOB_READ_WRITE_TOKEN.trim() &&
+      !isPlaceholderValue(e.BLOB_READ_WRITE_TOKEN)
   );
 }

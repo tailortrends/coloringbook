@@ -10,9 +10,9 @@ import { getEnv } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 
-export default function HomePage() {
-  const product = getProductBySlug(INITIAL_PRODUCT_SLUG);
-  const settings = getStoreSettings();
+export default async function HomePage() {
+  const product = await getProductBySlug(INITIAL_PRODUCT_SLUG);
+  const settings = await getStoreSettings();
   const env = getEnv();
 
   if (!product) {
@@ -26,7 +26,7 @@ export default function HomePage() {
     );
   }
 
-  const asset = toPublicAssetSummary(getActiveDigitalAssetForProduct(product.id));
+  const asset = toPublicAssetSummary(await getActiveDigitalAssetForProduct(product.id));
   return (
     <StorefrontView
       product={product}

@@ -7,7 +7,7 @@ import { validatePdfBuffer } from "@/lib/pdf/validate";
 import { getPrivateStorage } from "@/lib/storage/private-storage";
 
 async function main() {
-  const existing = listDigitalAssetsForProduct(INITIAL_PRODUCT_ID);
+  const existing = await listDigitalAssetsForProduct(INITIAL_PRODUCT_ID);
   if (existing.length > 0 && !process.argv.includes("--force")) {
     console.log(
       `Product already has ${existing.length} digital asset(s). Latest: v${existing[0].version} (${existing[0].pageCount} pages, ${existing[0].sizeBytes} bytes, sha256=${existing[0].checksum.slice(0, 16)}...). Pass --force to generate another test asset.`
@@ -86,7 +86,7 @@ async function main() {
   const storageKey = storage.generateKey("space-explorers-test", "pdf");
   await storage.put(storageKey, pdfBytes);
 
-  const asset = createDigitalAsset({
+  const asset = await createDigitalAsset({
     productId: INITIAL_PRODUCT_ID,
     originalFilename: "space-explorers-TEST-EDITION.pdf",
     storageProvider: storage.name,

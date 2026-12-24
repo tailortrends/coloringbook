@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { getDb } from "@/lib/db/schema";
+import { getDbClient, type DbClient } from "@/lib/db/client";
 import { generateOrderNumber, generateSecureToken, hashToken } from "@/lib/crypto";
 import { getEnv } from "@/lib/env";
 import type {
@@ -21,6 +21,7 @@ import type {
   ProductStatus,
   PublicAssetSummary,
   StoreSettingsRecord,
+  UploadIntentRecord,
   WebhookEventRecord,
 } from "@/lib/types";
 
@@ -79,6 +80,25 @@ function mapAsset(row: Record<string, unknown>): DigitalAssetRecord {
     isTestEdition: Number(row.is_test_edition) === 1,
     status: String(row.status) as DigitalAssetRecord["status"],
     uploadedAt: String(row.uploaded_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function mapUploadIntent(row: Record<string, unknown>): UploadIntentRecord {
+  return {
+    id: String(row.id),
+    productId: String(row.product_id),
+    storageProvider: String(row.storage_provider),
+    storageKey: String(row.storage_key),
+    originalFilename: String(row.original_filename),
+    expectedSizeBytes: Number(row.expected_size_bytes),
+    status: String(row.status) as UploadIntentRecord["status"],
+    createdByEmail: String(row.created_by_email),
+    diagnosticId: String(row.diagnostic_id),
+    failureReason: row.failure_reason ? String(row.failure_reason) : null,
+    assetId: row.asset_id ? String(row.asset_id) : null,
+    expiresAt: String(row.expires_at),
+    createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
 }
@@ -155,29 +175,38 @@ function mapSettings(row: Record<string, unknown>): StoreSettingsRecord {
   };
 }
 
+async function db(client?: DbClient): Promise<DbClient> {
+  return client || getDbClient();
+}
+
 // --- Products ---
-export function listProducts(): ProductRecord[] {
-  const rows = getDb()
-    .prepare("SELECT * FROM products ORDER BY created_at ASC")
-    .all() as Array<Record<string, unknown>>;
+export async function listProducts(client?: DbClient): Promise<ProductRecord[]> {
+  const c = await db(client);
+  const rows = await c.queryAll<Record<string, unknown>>(
+    "SELECT * FROM products ORDER BY created_at ASC"
+  );
   return rows.map(mapProduct);
 }
 
-export function getProductById(id: string): ProductRecord | null {
-  const row = getDb()
-    .prepare("SELECT * FROM products WHERE id = ?")
-    .get(id) as Record<string, unknown> | undefined;
+export async function getProductById(id: string, client?: DbClient): Promise<ProductRecord | null> {
+  const c = await db(client);
+  const row = await c.queryOne<Record<string, unknown>>(
+    "SELECT * FROM products WHERE id = ?",
+    [id]
+  );
   return row ? mapProduct(row) : null;
 }
 
-export function getProductBySlug(slug: string): ProductRecord | null {
-  const row = getDb()
-    .prepare("SELECT * FROM products WHERE slug = ?")
-    .get(slug) as Record<string, unknown> | undefined;
+export async function getProductBySlug(slug: string, client?: DbClient): Promise<ProductRecord | null> {
+  const c = await db(client);
+  const row = await c.queryOne<Record<string, unknown>>(
+    "SELECT * FROM products WHERE slug = ?",
+    [slug]
+  );
   return row ? mapProduct(row) : null;
 }
 
-export function createProduct(input: {
+export async function createProduct(input: {
   id?: string;
   slug: string;
   title: string;
@@ -186,18 +215,17 @@ export function createProduct(input: {
   priceCents: number;
   status?: ProductStatus;
   coverImage: string;
-}): ProductRecord {
+}): Promise<ProductRecord> {
+  const c = await db();
   const now = new Date().toISOString();
   const id = input.id || `prod_${crypto.randomUUID()}`;
-  getDb()
-    .prepare(
-      `INSERT INTO products (
-        id, slug, title, subtitle, description, price_cents, currency, status,
-        product_type, delivery_type, cover_image, gallery_images_json, preview_images_json,
-        digital_asset_id, metadata_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'usd', ?, 'one_time', 'digital_download', ?, '[]', '[]', NULL, '{}', ?, ?)`
-    )
-    .run(
+  await c.execute(
+    `INSERT INTO products (
+      id, slug, title, subtitle, description, price_cents, currency, status,
+      product_type, delivery_type, cover_image, gallery_images_json, preview_images_json,
+      digital_asset_id, metadata_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 'usd', ?, 'one_time', 'digital_download', ?, '[]', '[]', NULL, '{}', ?, ?)`,
+    [
       id,
       input.slug,
       input.title,
@@ -207,12 +235,13 @@ export function createProduct(input: {
       input.status ?? "draft",
       input.coverImage,
       now,
-      now
-    );
-  return getProductById(id)!;
+      now,
+    ]
+  );
+  return (await getProductById(id, c))!;
 }
 
-export function updateProduct(
+export async function updateProduct(
   id: string,
   patch: Partial<{
     title: string;
@@ -226,19 +255,18 @@ export function updateProduct(
     digitalAssetId: string | null;
     metadata: Record<string, unknown>;
   }>
-): ProductRecord | null {
-  const current = getProductById(id);
+): Promise<ProductRecord | null> {
+  const c = await db();
+  const current = await getProductById(id, c);
   if (!current) return null;
   const now = new Date().toISOString();
-  getDb()
-    .prepare(
-      `UPDATE products SET
-        title = ?, subtitle = ?, description = ?, price_cents = ?, status = ?,
-        cover_image = ?, gallery_images_json = ?, preview_images_json = ?,
-        digital_asset_id = ?, metadata_json = ?, updated_at = ?
-      WHERE id = ?`
-    )
-    .run(
+  await c.execute(
+    `UPDATE products SET
+      title = ?, subtitle = ?, description = ?, price_cents = ?, status = ?,
+      cover_image = ?, gallery_images_json = ?, preview_images_json = ?,
+      digital_asset_id = ?, metadata_json = ?, updated_at = ?
+    WHERE id = ?`,
+    [
       patch.title ?? current.title,
       patch.subtitle ?? current.subtitle,
       patch.description ?? current.description,
@@ -250,35 +278,41 @@ export function updateProduct(
       patch.digitalAssetId !== undefined ? patch.digitalAssetId : current.digitalAssetId,
       JSON.stringify(patch.metadata ?? current.metadata),
       now,
-      id
-    );
-  return getProductById(id);
+      id,
+    ]
+  );
+  return getProductById(id, c);
 }
 
 // --- Digital Assets ---
-export function listDigitalAssetsForProduct(productId: string): DigitalAssetRecord[] {
-  const rows = getDb()
-    .prepare("SELECT * FROM digital_assets WHERE product_id = ? ORDER BY version DESC")
-    .all(productId) as Array<Record<string, unknown>>;
+export async function listDigitalAssetsForProduct(productId: string): Promise<DigitalAssetRecord[]> {
+  const c = await db();
+  const rows = await c.queryAll<Record<string, unknown>>(
+    "SELECT * FROM digital_assets WHERE product_id = ? ORDER BY version DESC",
+    [productId]
+  );
   return rows.map(mapAsset);
 }
 
-export function getDigitalAssetById(id: string): DigitalAssetRecord | null {
-  const row = getDb()
-    .prepare("SELECT * FROM digital_assets WHERE id = ?")
-    .get(id) as Record<string, unknown> | undefined;
+export async function getDigitalAssetById(id: string, client?: DbClient): Promise<DigitalAssetRecord | null> {
+  const c = await db(client);
+  const row = await c.queryOne<Record<string, unknown>>(
+    "SELECT * FROM digital_assets WHERE id = ?",
+    [id]
+  );
   return row ? mapAsset(row) : null;
 }
 
-export function getActiveDigitalAssetForProduct(productId: string): DigitalAssetRecord | null {
-  const product = getProductById(productId);
+export async function getActiveDigitalAssetForProduct(productId: string): Promise<DigitalAssetRecord | null> {
+  const c = await db();
+  const product = await getProductById(productId, c);
   if (!product?.digitalAssetId) return null;
-  const asset = getDigitalAssetById(product.digitalAssetId);
+  const asset = await getDigitalAssetById(product.digitalAssetId, c);
   if (!asset || asset.status !== "ready") return null;
   return asset;
 }
 
-export function createDigitalAsset(input: {
+export async function createDigitalAsset(input: {
   productId: string;
   originalFilename: string;
   storageProvider: string;
@@ -292,87 +326,174 @@ export function createDigitalAsset(input: {
   orientation: "portrait" | "landscape" | "square" | null;
   isTestEdition?: boolean;
   setActive?: boolean;
-}): DigitalAssetRecord {
-  const db = getDb();
+  uploadIntentId?: string;
+}): Promise<DigitalAssetRecord> {
+  const c = await db();
   const now = new Date().toISOString();
-  const maxRow = db
-    .prepare("SELECT COALESCE(MAX(version), 0) AS max_ver FROM digital_assets WHERE product_id = ?")
-    .get(input.productId) as { max_ver: number };
-  const version = Number(maxRow?.max_ver ?? 0) + 1;
   const id = `asset_${crypto.randomUUID()}`;
 
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    db.prepare(
+  await c.transaction(async (tx) => {
+    // Lock product row in Postgres so concurrent uploads assign sequential versions safely
+    if (tx.dialect === "postgres") {
+      await tx.queryOne("SELECT id FROM products WHERE id = ? FOR UPDATE", [input.productId]);
+    }
+    const maxRow = await tx.queryOne<{ max_ver: number | string }>(
+      "SELECT COALESCE(MAX(version), 0) AS max_ver FROM digital_assets WHERE product_id = ?",
+      [input.productId]
+    );
+    const version = Number(maxRow?.max_ver ?? 0) + 1;
+
+    await tx.execute(
       `INSERT INTO digital_assets (
         id, product_id, version, original_filename, storage_provider, private_storage_key,
         mime_type, size_bytes, checksum, page_count, page_width_pt, page_height_pt,
         orientation, is_test_edition, status, uploaded_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)`
-    ).run(
-      id,
-      input.productId,
-      version,
-      input.originalFilename,
-      input.storageProvider,
-      input.privateStorageKey,
-      input.mimeType,
-      input.sizeBytes,
-      input.checksum,
-      input.pageCount,
-      input.pageWidthPt,
-      input.pageHeightPt,
-      input.orientation,
-      input.isTestEdition ? 1 : 0,
-      now,
-      now
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, ?)`,
+      [
+        id,
+        input.productId,
+        version,
+        input.originalFilename,
+        input.storageProvider,
+        input.privateStorageKey,
+        input.mimeType,
+        input.sizeBytes,
+        input.checksum,
+        input.pageCount,
+        input.pageWidthPt,
+        input.pageHeightPt,
+        input.orientation,
+        input.isTestEdition ? 1 : 0,
+        now,
+        now,
+      ]
     );
 
     if (input.setActive !== false) {
-      db.prepare("UPDATE products SET digital_asset_id = ?, updated_at = ? WHERE id = ?").run(
-        id,
-        now,
-        input.productId
+      await tx.execute(
+        "UPDATE products SET digital_asset_id = ?, updated_at = ? WHERE id = ?",
+        [id, now, input.productId]
       );
     }
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
 
-  return getDigitalAssetById(id)!;
+    if (input.uploadIntentId) {
+      await tx.execute(
+        "UPDATE upload_intents SET status = 'completed', asset_id = ?, updated_at = ? WHERE id = ?",
+        [id, now, input.uploadIntentId]
+      );
+    }
+  });
+
+  return (await getDigitalAssetById(id, c))!;
 }
 
-export function activateDigitalAsset(productId: string, assetId: string): DigitalAssetRecord | null {
-  const db = getDb();
-  const asset = getDigitalAssetById(assetId);
-  if (!asset || asset.productId !== productId || asset.status !== "ready") return null;
-  const now = new Date().toISOString();
-  db.prepare("UPDATE products SET digital_asset_id = ?, updated_at = ? WHERE id = ?").run(
-    asset.id,
-    now,
-    productId
+export async function activateDigitalAsset(productId: string, assetId: string): Promise<DigitalAssetRecord | null> {
+  const c = await db();
+  return c.transaction(async (tx) => {
+    if (tx.dialect === "postgres") {
+      await tx.queryOne("SELECT id FROM products WHERE id = ? FOR UPDATE", [productId]);
+    }
+    const asset = await getDigitalAssetById(assetId, tx);
+    if (!asset || asset.productId !== productId || asset.status !== "ready") return null;
+    const now = new Date().toISOString();
+    await tx.execute(
+      "UPDATE products SET digital_asset_id = ?, updated_at = ? WHERE id = ?",
+      [asset.id, now, productId]
+    );
+    return getDigitalAssetById(asset.id, tx);
+  });
+}
+
+export async function countEntitlementsReferencingAsset(assetId: string): Promise<number> {
+  const c = await db();
+  const row = await c.queryOne<{ cnt: number | string }>(
+    "SELECT COUNT(*) AS cnt FROM download_entitlements WHERE digital_asset_id = ?",
+    [assetId]
   );
-  return getDigitalAssetById(asset.id);
-}
-
-export function countEntitlementsReferencingAsset(assetId: string): number {
-  const row = getDb()
-    .prepare("SELECT COUNT(*) AS cnt FROM download_entitlements WHERE digital_asset_id = ?")
-    .get(assetId) as { cnt: number };
   return Number(row?.cnt ?? 0);
 }
 
-export function deleteDigitalAssetRecord(assetId: string): DigitalAssetRecord | null {
-  const asset = getDigitalAssetById(assetId);
+export async function deleteDigitalAssetRecord(assetId: string): Promise<DigitalAssetRecord | null> {
+  const c = await db();
+  const asset = await getDigitalAssetById(assetId, c);
   if (!asset) return null;
-  getDb().prepare("DELETE FROM digital_assets WHERE id = ?").run(assetId);
+  await c.execute("DELETE FROM digital_assets WHERE id = ?", [assetId]);
   return asset;
 }
 
+// --- Upload Intents ---
+export async function createUploadIntent(input: {
+  productId: string;
+  storageProvider: string;
+  storageKey: string;
+  originalFilename: string;
+  expectedSizeBytes: number;
+  createdByEmail: string;
+  diagnosticId: string;
+  ttlMinutes?: number;
+}): Promise<UploadIntentRecord> {
+  const c = await db();
+  const id = `upl_${crypto.randomUUID()}`;
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + (input.ttlMinutes ?? 15) * 60 * 1000).toISOString();
+  await c.execute(
+    `INSERT INTO upload_intents (
+      id, product_id, storage_provider, storage_key, original_filename,
+      expected_size_bytes, status, created_by_email, diagnostic_id,
+      failure_reason, asset_id, expires_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL, NULL, ?, ?, ?)`,
+    [
+      id,
+      input.productId,
+      input.storageProvider,
+      input.storageKey,
+      input.originalFilename,
+      input.expectedSizeBytes,
+      input.createdByEmail,
+      input.diagnosticId,
+      expiresAt,
+      now.toISOString(),
+      now.toISOString(),
+    ]
+  );
+  return (await getUploadIntentById(id))!;
+}
+
+export async function getUploadIntentById(id: string): Promise<UploadIntentRecord | null> {
+  const c = await db();
+  const row = await c.queryOne<Record<string, unknown>>(
+    "SELECT * FROM upload_intents WHERE id = ?",
+    [id]
+  );
+  return row ? mapUploadIntent(row) : null;
+}
+
+export async function markUploadIntentFailed(id: string, reason: string): Promise<void> {
+  const c = await db();
+  await c.execute(
+    "UPDATE upload_intents SET status = 'failed', failure_reason = ?, updated_at = ? WHERE id = ?",
+    [reason.slice(0, 300), new Date().toISOString(), id]
+  );
+}
+
+export async function cleanupExpiredUploadIntents(): Promise<UploadIntentRecord[]> {
+  const c = await db();
+  const now = new Date().toISOString();
+  const expired = await c.queryAll<Record<string, unknown>>(
+    "SELECT * FROM upload_intents WHERE status = 'pending' AND expires_at < ?",
+    [now]
+  );
+  if (expired.length > 0) {
+    await c.execute(
+      "UPDATE upload_intents SET status = 'expired', updated_at = ? WHERE status = 'pending' AND expires_at < ?",
+      [now, now]
+    );
+  }
+  return expired.map(mapUploadIntent);
+}
+
 // --- Orders ---
-export function createPendingOrder(input: {
+export async function createPendingOrder(input: {
   productId: string;
   amountSubtotal: number;
   amountTax?: number;
@@ -380,23 +501,22 @@ export function createPendingOrder(input: {
   stripeCheckoutSessionId?: string | null;
   environment: EnvironmentMode;
   customerEmail?: string | null;
-}): OrderRecord {
+}): Promise<OrderRecord> {
+  const c = await db();
   const now = new Date().toISOString();
   const id = `ord_${crypto.randomUUID()}`;
   const orderNumber = generateOrderNumber();
   const tax = input.amountTax ?? 0;
   const total = input.amountSubtotal + tax;
 
-  getDb()
-    .prepare(
-      `INSERT INTO orders (
-        id, order_number, product_id, customer_email, amount_subtotal, amount_tax,
-        amount_total, currency, payment_provider, payment_status, fulfillment_status,
-        stripe_checkout_session_id, stripe_payment_intent_id, environment,
-        created_at, paid_at, refunded_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'stripe', 'pending', 'unfulfilled', ?, NULL, ?, ?, NULL, NULL, ?)`
-    )
-    .run(
+  await c.execute(
+    `INSERT INTO orders (
+      id, order_number, product_id, customer_email, amount_subtotal, amount_tax,
+      amount_total, currency, payment_provider, payment_status, fulfillment_status,
+      stripe_checkout_session_id, stripe_payment_intent_id, environment,
+      created_at, paid_at, refunded_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'stripe', 'pending', 'unfulfilled', ?, NULL, ?, ?, NULL, NULL, ?)`,
+    [
       id,
       orderNumber,
       input.productId,
@@ -408,56 +528,65 @@ export function createPendingOrder(input: {
       input.stripeCheckoutSessionId ?? null,
       input.environment,
       now,
-      now
-    );
+      now,
+    ]
+  );
 
-  return getOrderById(id)!;
+  return (await getOrderById(id, c))!;
 }
 
-export function attachStripeSessionToOrder(orderId: string, sessionId: string): void {
-  const now = new Date().toISOString();
-  getDb()
-    .prepare("UPDATE orders SET stripe_checkout_session_id = ?, updated_at = ? WHERE id = ?")
-    .run(sessionId, now, orderId);
+export async function attachStripeSessionToOrder(orderId: string, sessionId: string): Promise<void> {
+  const c = await db();
+  await c.execute(
+    "UPDATE orders SET stripe_checkout_session_id = ?, updated_at = ? WHERE id = ?",
+    [sessionId, new Date().toISOString(), orderId]
+  );
 }
 
-export function getOrderById(id: string): OrderRecord | null {
-  const row = getDb()
-    .prepare("SELECT * FROM orders WHERE id = ?")
-    .get(id) as Record<string, unknown> | undefined;
+export async function getOrderById(id: string, client?: DbClient): Promise<OrderRecord | null> {
+  const c = await db(client);
+  const row = await c.queryOne<Record<string, unknown>>(
+    "SELECT * FROM orders WHERE id = ?",
+    [id]
+  );
   return row ? mapOrder(row) : null;
 }
 
-export function getOrderBySessionId(sessionId: string): OrderRecord | null {
-  const row = getDb()
-    .prepare("SELECT * FROM orders WHERE stripe_checkout_session_id = ?")
-    .get(sessionId) as Record<string, unknown> | undefined;
+export async function getOrderBySessionId(sessionId: string): Promise<OrderRecord | null> {
+  const c = await db();
+  const row = await c.queryOne<Record<string, unknown>>(
+    "SELECT * FROM orders WHERE stripe_checkout_session_id = ?",
+    [sessionId]
+  );
   return row ? mapOrder(row) : null;
 }
 
-export function getOrderByPaymentIntentId(paymentIntentId: string): OrderRecord | null {
-  const row = getDb()
-    .prepare("SELECT * FROM orders WHERE stripe_payment_intent_id = ?")
-    .get(paymentIntentId) as Record<string, unknown> | undefined;
+export async function getOrderByPaymentIntentId(paymentIntentId: string): Promise<OrderRecord | null> {
+  const c = await db();
+  const row = await c.queryOne<Record<string, unknown>>(
+    "SELECT * FROM orders WHERE stripe_payment_intent_id = ?",
+    [paymentIntentId]
+  );
   return row ? mapOrder(row) : null;
 }
 
-export function findPaidOrdersByEmail(email: string): OrderRecord[] {
+export async function findPaidOrdersByEmail(email: string): Promise<OrderRecord[]> {
+  const c = await db();
   const normalized = email.trim().toLowerCase();
-  const rows = getDb()
-    .prepare(
-      "SELECT * FROM orders WHERE LOWER(customer_email) = ? AND payment_status = 'paid' ORDER BY paid_at DESC"
-    )
-    .all(normalized) as Array<Record<string, unknown>>;
+  const rows = await c.queryAll<Record<string, unknown>>(
+    "SELECT * FROM orders WHERE LOWER(customer_email) = ? AND payment_status = 'paid' ORDER BY paid_at DESC",
+    [normalized]
+  );
   return rows.map(mapOrder);
 }
 
-export function listOrders(filters?: {
+export async function listOrders(filters?: {
   search?: string;
   status?: string;
   environment?: EnvironmentMode;
   limit?: number;
-}): OrderRecord[] {
+}): Promise<OrderRecord[]> {
+  const c = await db();
   const conditions: string[] = [];
   const params: Array<string | number> = [];
 
@@ -477,13 +606,14 @@ export function listOrders(filters?: {
 
   const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
   const limit = Math.min(Math.max(filters?.limit ?? 100, 1), 500);
-  const rows = getDb()
-    .prepare(`SELECT * FROM orders ${where} ORDER BY created_at DESC LIMIT ?`)
-    .all(...params, limit) as Array<Record<string, unknown>>;
+  const rows = await c.queryAll<Record<string, unknown>>(
+    `SELECT * FROM orders ${where} ORDER BY created_at DESC LIMIT ?`,
+    [...params, limit]
+  );
   return rows.map(mapOrder);
 }
 
-export function listOrdersPaginated(filters?: {
+export async function listOrdersPaginated(filters?: {
   search?: string;
   status?: string;
   fulfillmentStatus?: string;
@@ -494,14 +624,14 @@ export function listOrdersPaginated(filters?: {
   sortDir?: "asc" | "desc";
   page?: number;
   pageSize?: number;
-}): {
+}): Promise<{
   orders: EnrichedOrderSummary[];
   total: number;
   page: number;
   pageSize: number;
   totalPages: number;
-} {
-  const db = getDb();
+}> {
+  const c = await db();
   const conditions: string[] = [];
   const params: Array<string | number> = [];
 
@@ -544,25 +674,25 @@ export function listOrdersPaginated(filters?: {
   const pageSize = Math.min(Math.max(Number(filters?.pageSize) || 20, 1), 100);
   const page = Math.max(Number(filters?.page) || 1, 1);
 
-  const countRow = db
-    .prepare(`SELECT COUNT(*) AS cnt FROM orders o ${where}`)
-    .get(...params) as { cnt: number };
+  const countRow = await c.queryOne<{ cnt: number | string }>(
+    `SELECT COUNT(*) AS cnt FROM orders o ${where}`,
+    params
+  );
   const total = Number(countRow?.cnt ?? 0);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(page, totalPages);
   const offset = (safePage - 1) * pageSize;
 
-  const rows = db
-    .prepare(
-      `SELECT o.*,
-        (SELECT COUNT(*) FROM download_events de WHERE de.order_id = o.id AND de.outcome = 'allowed') AS dl_count,
-        (SELECT ed.delivery_status FROM email_deliveries ed WHERE ed.order_id = o.id ORDER BY ed.created_at DESC LIMIT 1) AS latest_email
-       FROM orders o
-       ${where}
-       ORDER BY ${orderCol} ${orderDir}
-       LIMIT ? OFFSET ?`
-    )
-    .all(...params, pageSize, offset) as Array<Record<string, unknown>>;
+  const rows = await c.queryAll<Record<string, unknown>>(
+    `SELECT o.*,
+      (SELECT COUNT(*) FROM download_events de WHERE de.order_id = o.id AND de.outcome = 'allowed') AS dl_count,
+      (SELECT ed.delivery_status FROM email_deliveries ed WHERE ed.order_id = o.id ORDER BY ed.created_at DESC LIMIT 1) AS latest_email
+     FROM orders o
+     ${where}
+     ORDER BY ${orderCol} ${orderDir}
+     LIMIT ? OFFSET ?`,
+    [...params, pageSize, offset]
+  );
 
   return {
     orders: rows.map((r) => {
@@ -584,7 +714,7 @@ export function listOrdersPaginated(filters?: {
   };
 }
 
-export function updateOrderStatus(
+export async function updateOrderStatus(
   orderId: string,
   update: {
     paymentStatus?: PaymentStatus;
@@ -596,19 +726,18 @@ export function updateOrderStatus(
     paidAt?: string | null;
     refundedAt?: string | null;
   }
-): OrderRecord | null {
-  const current = getOrderById(orderId);
+): Promise<OrderRecord | null> {
+  const c = await db();
+  const current = await getOrderById(orderId, c);
   if (!current) return null;
   const now = new Date().toISOString();
-  getDb()
-    .prepare(
-      `UPDATE orders SET
-        payment_status = ?, fulfillment_status = ?, customer_email = ?,
-        stripe_payment_intent_id = ?, amount_tax = ?, amount_total = ?,
-        paid_at = ?, refunded_at = ?, updated_at = ?
-      WHERE id = ?`
-    )
-    .run(
+  await c.execute(
+    `UPDATE orders SET
+      payment_status = ?, fulfillment_status = ?, customer_email = ?,
+      stripe_payment_intent_id = ?, amount_tax = ?, amount_total = ?,
+      paid_at = ?, refunded_at = ?, updated_at = ?
+    WHERE id = ?`,
+    [
       update.paymentStatus ?? current.paymentStatus,
       update.fulfillmentStatus ?? current.fulfillmentStatus,
       update.customerEmail !== undefined
@@ -624,74 +753,73 @@ export function updateOrderStatus(
       update.paidAt !== undefined ? update.paidAt : current.paidAt,
       update.refundedAt !== undefined ? update.refundedAt : current.refundedAt,
       now,
-      orderId
-    );
-  return getOrderById(orderId);
+      orderId,
+    ]
+  );
+  return getOrderById(orderId, c);
 }
 
 // --- Entitlements & Downloads ---
-export function countAllowedDownloadsForOrder(orderId: string): number {
-  const row = getDb()
-    .prepare(
-      "SELECT COUNT(*) AS cnt FROM download_events WHERE order_id = ? AND outcome = 'allowed'"
-    )
-    .get(orderId) as { cnt: number } | undefined;
+export async function countAllowedDownloadsForOrder(orderId: string): Promise<number> {
+  const c = await db();
+  const row = await c.queryOne<{ cnt: number | string }>(
+    "SELECT COUNT(*) AS cnt FROM download_events WHERE order_id = ? AND outcome = 'allowed'",
+    [orderId]
+  );
   return Number(row?.cnt ?? 0);
 }
 
-export function hasSuccessfulEmailDelivery(
+export async function hasSuccessfulEmailDelivery(
   orderId: string,
   emailType: EmailDeliveryRecord["emailType"]
-): boolean {
-  const row = getDb()
-    .prepare(
-      `SELECT 1 AS found FROM email_deliveries
-       WHERE order_id = ? AND email_type = ? AND delivery_status IN ('accepted', 'simulated')
-       LIMIT 1`
-    )
-    .get(orderId, emailType) as { found: number } | undefined;
+): Promise<boolean> {
+  const c = await db();
+  const row = await c.queryOne<{ found: number }>(
+    `SELECT 1 AS found FROM email_deliveries
+     WHERE order_id = ? AND email_type = ? AND delivery_status IN ('accepted', 'simulated')
+     LIMIT 1`,
+    [orderId, emailType]
+  );
   return Boolean(row?.found);
 }
 
-export function fulfillOrderAtomically(input: {
+export async function fulfillOrderAtomically(input: {
   orderId: string;
   customerEmail: string | null;
   stripePaymentIntentId: string | null;
   amountTax: number;
   amountTotal: number;
   digitalAssetId: string | null;
-}): {
+}): Promise<{
   order: OrderRecord | null;
   outcome: "fulfilled" | "already_paid" | "terminal_protected" | "missing_asset" | "not_found";
   rawToken: string | null;
-} {
-  const db = getDb();
-  const settings = getStoreSettings();
+}> {
+  const c = await db();
+  const settings = await getStoreSettings(c);
   const pepper = getEnv().DOWNLOAD_TOKEN_SECRET;
   const nowIso = new Date().toISOString();
 
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const row = db
-      .prepare("SELECT * FROM orders WHERE id = ?")
-      .get(input.orderId) as Record<string, unknown> | undefined;
+  return c.transaction(async (tx) => {
+    const lockClause = tx.dialect === "postgres" ? " FOR UPDATE" : "";
+    const row = await tx.queryOne<Record<string, unknown>>(
+      `SELECT * FROM orders WHERE id = ?${lockClause}`,
+      [input.orderId]
+    );
 
     if (!row) {
-      db.exec("COMMIT");
-      return { order: null, outcome: "not_found", rawToken: null };
+      return { order: null, outcome: "not_found" as const, rawToken: null };
     }
 
     const current = mapOrder(row);
     if (current.paymentStatus === "refunded" || current.paymentStatus === "disputed") {
-      db.exec("COMMIT");
-      return { order: current, outcome: "terminal_protected", rawToken: null };
+      return { order: current, outcome: "terminal_protected" as const, rawToken: null };
     }
 
-    const existingActive = db
-      .prepare(
-        "SELECT id FROM download_entitlements WHERE order_id = ? AND status = 'active' LIMIT 1"
-      )
-      .get(current.id) as { id: string } | undefined;
+    const existingActive = await tx.queryOne<{ id: string }>(
+      "SELECT id FROM download_entitlements WHERE order_id = ? AND status = 'active' LIMIT 1",
+      [current.id]
+    );
 
     const alreadyPaid = current.paymentStatus === "paid";
     const resolvedEmail = input.customerEmail
@@ -701,7 +829,7 @@ export function fulfillOrderAtomically(input: {
     const fulfillmentStatus: FulfillmentStatus =
       existingActive || input.digitalAssetId ? "fulfilled" : "unfulfilled";
 
-    db.prepare(
+    await tx.execute(
       `UPDATE orders SET
         payment_status = 'paid',
         fulfillment_status = ?,
@@ -711,16 +839,17 @@ export function fulfillOrderAtomically(input: {
         amount_total = ?,
         paid_at = COALESCE(paid_at, ?),
         updated_at = ?
-       WHERE id = ?`
-    ).run(
-      fulfillmentStatus,
-      resolvedEmail,
-      resolvedPi,
-      input.amountTax,
-      input.amountTotal,
-      nowIso,
-      nowIso,
-      current.id
+       WHERE id = ?`,
+      [
+        fulfillmentStatus,
+        resolvedEmail,
+        resolvedPi,
+        input.amountTax,
+        input.amountTotal,
+        nowIso,
+        nowIso,
+        current.id,
+      ]
     );
 
     let rawToken: string | null = null;
@@ -731,53 +860,48 @@ export function fulfillOrderAtomically(input: {
         Date.now() + settings.downloadExpiryDays * 24 * 60 * 60 * 1000
       ).toISOString();
       const entId = `ent_${crypto.randomUUID()}`;
-      db.prepare(
+      await tx.execute(
         `INSERT INTO download_entitlements (
           id, order_id, digital_asset_id, status, access_token_hash,
           expires_at, maximum_downloads, download_count, created_at, revoked_at, last_downloaded_at
-        ) VALUES (?, ?, ?, 'active', ?, ?, ?, 0, ?, NULL, NULL)`
-      ).run(
-        entId,
-        current.id,
-        input.digitalAssetId,
-        tokenHash,
-        expiresAt,
-        settings.maxDownloads,
-        nowIso
+        ) VALUES (?, ?, ?, 'active', ?, ?, ?, 0, ?, NULL, NULL)`,
+        [
+          entId,
+          current.id,
+          input.digitalAssetId,
+          tokenHash,
+          expiresAt,
+          settings.maxDownloads,
+          nowIso,
+        ]
       );
     }
 
-    const updatedRow = db
-      .prepare("SELECT * FROM orders WHERE id = ?")
-      .get(current.id) as Record<string, unknown>;
-    db.exec("COMMIT");
+    const updatedRow = await tx.queryOne<Record<string, unknown>>(
+      "SELECT * FROM orders WHERE id = ?",
+      [current.id]
+    );
+    const updatedOrder = mapOrder(updatedRow!);
 
     if (!existingActive && !input.digitalAssetId) {
-      return { order: mapOrder(updatedRow), outcome: "missing_asset", rawToken: null };
+      return { order: updatedOrder, outcome: "missing_asset" as const, rawToken: null };
     }
     return {
-      order: mapOrder(updatedRow),
-      outcome: alreadyPaid && existingActive ? "already_paid" : "fulfilled",
+      order: updatedOrder,
+      outcome: alreadyPaid && existingActive ? ("already_paid" as const) : ("fulfilled" as const),
       rawToken,
     };
-  } catch (err) {
-    try {
-      db.exec("ROLLBACK");
-    } catch {
-      // Ignore rollback error
-    }
-    throw err;
-  }
+  });
 }
 
-export function issueEntitlementForOrder(input: {
+export async function issueEntitlementForOrder(input: {
   orderId: string;
   digitalAssetId: string;
   revokeExisting?: boolean;
   expiryMinutes?: number;
-}): { entitlement: DownloadEntitlementRecord; rawToken: string } {
-  const db = getDb();
-  const settings = getStoreSettings();
+}): Promise<{ entitlement: DownloadEntitlementRecord; rawToken: string }> {
+  const c = await db();
+  const settings = await getStoreSettings(c);
   const pepper = getEnv().DOWNLOAD_TOKEN_SECRET;
   const rawToken = generateSecureToken(32);
   const tokenHash = hashToken(rawToken, pepper);
@@ -789,108 +913,114 @@ export function issueEntitlementForOrder(input: {
   const expiresAt = new Date(now.getTime() + ttlMs).toISOString();
   const id = `ent_${crypto.randomUUID()}`;
 
-  db.exec("BEGIN IMMEDIATE");
-  try {
+  await c.transaction(async (tx) => {
     if (input.revokeExisting) {
-      db.prepare(
-        "UPDATE download_entitlements SET status = 'revoked', revoked_at = ? WHERE order_id = ? AND status = 'active'"
-      ).run(now.toISOString(), input.orderId);
+      await tx.execute(
+        "UPDATE download_entitlements SET status = 'revoked', revoked_at = ? WHERE order_id = ? AND status = 'active'",
+        [now.toISOString(), input.orderId]
+      );
     }
 
-    db.prepare(
+    await tx.execute(
       `INSERT INTO download_entitlements (
         id, order_id, digital_asset_id, status, access_token_hash,
         expires_at, maximum_downloads, download_count, created_at, revoked_at, last_downloaded_at
-      ) VALUES (?, ?, ?, 'active', ?, ?, ?, 0, ?, NULL, NULL)`
-    ).run(
-      id,
-      input.orderId,
-      input.digitalAssetId,
-      tokenHash,
-      expiresAt,
-      settings.maxDownloads,
-      now.toISOString()
+      ) VALUES (?, ?, ?, 'active', ?, ?, ?, 0, ?, NULL, NULL)`,
+      [
+        id,
+        input.orderId,
+        input.digitalAssetId,
+        tokenHash,
+        expiresAt,
+        settings.maxDownloads,
+        now.toISOString(),
+      ]
     );
-    db.exec("COMMIT");
-  } catch (err) {
-    db.exec("ROLLBACK");
-    throw err;
-  }
+  });
 
   return {
-    entitlement: getEntitlementById(id)!,
+    entitlement: (await getEntitlementById(id, c))!,
     rawToken,
   };
 }
 
-export function getEntitlementById(id: string): DownloadEntitlementRecord | null {
-  const row = getDb()
-    .prepare("SELECT * FROM download_entitlements WHERE id = ?")
-    .get(id) as Record<string, unknown> | undefined;
+export async function getEntitlementById(
+  id: string,
+  client?: DbClient
+): Promise<DownloadEntitlementRecord | null> {
+  const c = await db(client);
+  const row = await c.queryOne<Record<string, unknown>>(
+    "SELECT * FROM download_entitlements WHERE id = ?",
+    [id]
+  );
   return row ? mapEntitlement(row) : null;
 }
 
-export function getEntitlementByRawToken(rawToken: string): DownloadEntitlementRecord | null {
+export async function getEntitlementByRawToken(rawToken: string): Promise<DownloadEntitlementRecord | null> {
+  const c = await db();
   const tokenHash = hashToken(rawToken, getEnv().DOWNLOAD_TOKEN_SECRET);
-  const row = getDb()
-    .prepare("SELECT * FROM download_entitlements WHERE access_token_hash = ?")
-    .get(tokenHash) as Record<string, unknown> | undefined;
+  const row = await c.queryOne<Record<string, unknown>>(
+    "SELECT * FROM download_entitlements WHERE access_token_hash = ?",
+    [tokenHash]
+  );
   return row ? mapEntitlement(row) : null;
 }
 
-export function listEntitlementsForOrder(orderId: string): DownloadEntitlementRecord[] {
-  const rows = getDb()
-    .prepare("SELECT * FROM download_entitlements WHERE order_id = ? ORDER BY created_at DESC")
-    .all(orderId) as Array<Record<string, unknown>>;
+export async function listEntitlementsForOrder(orderId: string): Promise<DownloadEntitlementRecord[]> {
+  const c = await db();
+  const rows = await c.queryAll<Record<string, unknown>>(
+    "SELECT * FROM download_entitlements WHERE order_id = ? ORDER BY created_at DESC",
+    [orderId]
+  );
   return rows.map(mapEntitlement);
 }
 
-export function revokeEntitlementsForOrder(orderId: string): void {
-  const now = new Date().toISOString();
-  getDb()
-    .prepare(
-      "UPDATE download_entitlements SET status = 'revoked', revoked_at = ? WHERE order_id = ? AND status = 'active'"
-    )
-    .run(now, orderId);
+export async function revokeEntitlementsForOrder(orderId: string): Promise<void> {
+  const c = await db();
+  await c.execute(
+    "UPDATE download_entitlements SET status = 'revoked', revoked_at = ? WHERE order_id = ? AND status = 'active'",
+    [new Date().toISOString(), orderId]
+  );
 }
 
-export function incrementDownloadCount(entitlementId: string): void {
-  const now = new Date().toISOString();
-  getDb()
-    .prepare(
-      "UPDATE download_entitlements SET download_count = download_count + 1, last_downloaded_at = ? WHERE id = ?"
-    )
-    .run(now, entitlementId);
+export async function incrementDownloadCount(entitlementId: string): Promise<void> {
+  const c = await db();
+  await c.execute(
+    "UPDATE download_entitlements SET download_count = download_count + 1, last_downloaded_at = ? WHERE id = ?",
+    [new Date().toISOString(), entitlementId]
+  );
 }
 
-export function recordDownloadEvent(input: {
+export async function recordDownloadEvent(input: {
   entitlementId: string;
   orderId: string;
   outcome: DownloadEventRecord["outcome"];
   ipHash?: string | null;
   userAgent?: string | null;
-}): void {
+}): Promise<void> {
+  const c = await db();
   const id = `dl_${crypto.randomUUID()}`;
-  getDb()
-    .prepare(
-      `INSERT INTO download_events (id, entitlement_id, order_id, outcome, ip_hash, user_agent, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
+  await c.execute(
+    `INSERT INTO download_events (id, entitlement_id, order_id, outcome, ip_hash, user_agent, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
       id,
       input.entitlementId,
       input.orderId,
       input.outcome,
       input.ipHash ?? null,
       input.userAgent ? input.userAgent.slice(0, 200) : null,
-      new Date().toISOString()
-    );
+      new Date().toISOString(),
+    ]
+  );
 }
 
-export function listDownloadEventsForOrder(orderId: string): DownloadEventRecord[] {
-  const rows = getDb()
-    .prepare("SELECT * FROM download_events WHERE order_id = ? ORDER BY created_at DESC LIMIT 50")
-    .all(orderId) as Array<Record<string, unknown>>;
+export async function listDownloadEventsForOrder(orderId: string): Promise<DownloadEventRecord[]> {
+  const c = await db();
+  const rows = await c.queryAll<Record<string, unknown>>(
+    "SELECT * FROM download_events WHERE order_id = ? ORDER BY created_at DESC LIMIT 50",
+    [orderId]
+  );
   return rows.map((row) => ({
     id: String(row.id),
     entitlementId: String(row.entitlement_id),
@@ -902,48 +1032,42 @@ export function listDownloadEventsForOrder(orderId: string): DownloadEventRecord
   }));
 }
 
-export function getDownloadDiagnostics(environment: EnvironmentMode) {
-  const db = getDb();
-  const byOutcomeRows = db
-    .prepare(
-      `SELECT de.outcome, COUNT(*) AS cnt
-       FROM download_events de
-       JOIN orders o ON o.id = de.order_id
-       WHERE o.environment = ?
-       GROUP BY de.outcome`
-    )
-    .all(environment) as Array<{ outcome: string; cnt: number }>;
+export async function getDownloadDiagnostics(environment: EnvironmentMode) {
+  const c = await db();
+  const byOutcomeRows = await c.queryAll<{ outcome: string; cnt: number | string }>(
+    `SELECT de.outcome, COUNT(*) AS cnt
+     FROM download_events de
+     JOIN orders o ON o.id = de.order_id
+     WHERE o.environment = ?
+     GROUP BY de.outcome`,
+    [environment]
+  );
 
   const outcomes: Record<string, number> = {};
   for (const r of byOutcomeRows) outcomes[r.outcome] = Number(r.cnt);
 
-  const paidWithoutDownload = Number(
-    (
-      db
-        .prepare(
-          `SELECT COUNT(*) AS cnt FROM orders o
-           WHERE o.environment = ? AND o.payment_status = 'paid'
-           AND NOT EXISTS (
-             SELECT 1 FROM download_events de WHERE de.order_id = o.id AND de.outcome = 'allowed'
-           )`
-        )
-        .get(environment) as { cnt: number }
-    )?.cnt ?? 0
+  const paidWithoutRow = await c.queryOne<{ cnt: number | string }>(
+    `SELECT COUNT(*) AS cnt FROM orders o
+     WHERE o.environment = ? AND o.payment_status = 'paid'
+     AND NOT EXISTS (
+       SELECT 1 FROM download_events de WHERE de.order_id = o.id AND de.outcome = 'allowed'
+     )`,
+    [environment]
   );
+  const paidWithoutDownload = Number(paidWithoutRow?.cnt ?? 0);
 
-  const events = db
-    .prepare(
-      `SELECT de.id, de.order_id, o.order_number, o.environment, de.outcome, de.created_at,
-              da.version AS asset_version
-       FROM download_events de
-       JOIN orders o ON o.id = de.order_id
-       LEFT JOIN download_entitlements ent ON ent.id = de.entitlement_id
-       LEFT JOIN digital_assets da ON da.id = ent.digital_asset_id
-       WHERE o.environment = ?
-       ORDER BY de.created_at DESC
-       LIMIT 100`
-    )
-    .all(environment) as Array<Record<string, unknown>>;
+  const events = await c.queryAll<Record<string, unknown>>(
+    `SELECT de.id, de.order_id, o.order_number, o.environment, de.outcome, de.created_at,
+            da.version AS asset_version
+     FROM download_events de
+     JOIN orders o ON o.id = de.order_id
+     LEFT JOIN download_entitlements ent ON ent.id = de.entitlement_id
+     LEFT JOIN digital_assets da ON da.id = ent.digital_asset_id
+     WHERE o.environment = ?
+     ORDER BY de.created_at DESC
+     LIMIT 100`,
+    [environment]
+  );
 
   return {
     environment,
@@ -966,10 +1090,11 @@ export function getDownloadDiagnostics(environment: EnvironmentMode) {
 }
 
 // --- Customers (derived from orders — no CRM bloat) ---
-export function listCustomers(filters?: {
+export async function listCustomers(filters?: {
   search?: string;
   environment?: EnvironmentMode;
-}): CustomerSummary[] {
+}): Promise<CustomerSummary[]> {
+  const c = await db();
   const conditions = ["customer_email IS NOT NULL", "TRIM(customer_email) != ''"];
   const params: Array<string> = [];
   if (filters?.environment) {
@@ -980,23 +1105,26 @@ export function listCustomers(filters?: {
     conditions.push("LOWER(customer_email) LIKE ?");
     params.push(`%${filters.search.trim().toLowerCase()}%`);
   }
-  const rows = getDb()
-    .prepare(
-      `SELECT
-        LOWER(customer_email) AS email,
-        MIN(created_at) AS first_purchase_at,
-        MAX(created_at) AS last_purchase_at,
-        SUM(CASE WHEN payment_status = 'paid' THEN 1 ELSE 0 END) AS paid_count,
-        COUNT(*) AS total_count,
-        SUM(CASE WHEN payment_status = 'paid' THEN amount_total ELSE 0 END) AS total_spent,
-        GROUP_CONCAT(order_number, ',') AS order_numbers
-       FROM orders
-       WHERE ${conditions.join(" AND ")}
-       GROUP BY LOWER(customer_email)
-       ORDER BY last_purchase_at DESC
-       LIMIT 100`
-    )
-    .all(...params) as Array<Record<string, unknown>>;
+  const aggExpr =
+    c.dialect === "postgres"
+      ? "STRING_AGG(order_number, ',')"
+      : "GROUP_CONCAT(order_number, ',')";
+  const rows = await c.queryAll<Record<string, unknown>>(
+    `SELECT
+      LOWER(customer_email) AS email,
+      MIN(created_at) AS first_purchase_at,
+      MAX(created_at) AS last_purchase_at,
+      SUM(CASE WHEN payment_status = 'paid' THEN 1 ELSE 0 END) AS paid_count,
+      COUNT(*) AS total_count,
+      SUM(CASE WHEN payment_status = 'paid' THEN amount_total ELSE 0 END) AS total_spent,
+      ${aggExpr} AS order_numbers
+     FROM orders
+     WHERE ${conditions.join(" AND ")}
+     GROUP BY LOWER(customer_email)
+     ORDER BY last_purchase_at DESC
+     LIMIT 100`,
+    params
+  );
 
   return rows.map((r) => ({
     email: String(r.email),
@@ -1010,10 +1138,12 @@ export function listCustomers(filters?: {
 }
 
 // --- Webhooks ---
-export function getWebhookEvent(eventId: string): WebhookEventRecord | null {
-  const row = getDb()
-    .prepare("SELECT * FROM webhook_events WHERE event_id = ?")
-    .get(eventId) as Record<string, unknown> | undefined;
+export async function getWebhookEvent(eventId: string): Promise<WebhookEventRecord | null> {
+  const c = await db();
+  const row = await c.queryOne<Record<string, unknown>>(
+    "SELECT * FROM webhook_events WHERE event_id = ?",
+    [eventId]
+  );
   if (!row) return null;
   return {
     eventId: String(row.event_id),
@@ -1025,10 +1155,12 @@ export function getWebhookEvent(eventId: string): WebhookEventRecord | null {
   };
 }
 
-export function listRecentWebhookEvents(limit = 20): WebhookEventRecord[] {
-  const rows = getDb()
-    .prepare("SELECT * FROM webhook_events ORDER BY processed_at DESC LIMIT ?")
-    .all(Math.min(limit, 100)) as Array<Record<string, unknown>>;
+export async function listRecentWebhookEvents(limit = 20): Promise<WebhookEventRecord[]> {
+  const c = await db();
+  const rows = await c.queryAll<Record<string, unknown>>(
+    "SELECT * FROM webhook_events ORDER BY processed_at DESC LIMIT ?",
+    [Math.min(limit, 100)]
+  );
   return rows.map((row) => ({
     eventId: String(row.event_id),
     provider: "stripe",
@@ -1039,47 +1171,50 @@ export function listRecentWebhookEvents(limit = 20): WebhookEventRecord[] {
   }));
 }
 
-export function recordWebhookEvent(input: {
+export async function recordWebhookEvent(input: {
   eventId: string;
   eventType: string;
   processingStatus: WebhookEventRecord["processingStatus"];
   failureReason?: string | null;
-}): void {
-  getDb()
-    .prepare(
-      `INSERT OR IGNORE INTO webhook_events (event_id, provider, event_type, processing_status, processed_at, failure_reason)
-       VALUES (?, 'stripe', ?, ?, ?, ?)`
-    )
-    .run(
-      input.eventId,
-      input.eventType,
-      input.processingStatus,
-      new Date().toISOString(),
-      input.failureReason ?? null
-    );
+}): Promise<boolean> {
+  const c = await db();
+  const sql =
+    c.dialect === "postgres"
+      ? `INSERT INTO webhook_events (event_id, provider, event_type, processing_status, processed_at, failure_reason)
+         VALUES (?, 'stripe', ?, ?, ?, ?)
+         ON CONFLICT (event_id) DO NOTHING`
+      : `INSERT OR IGNORE INTO webhook_events (event_id, provider, event_type, processing_status, processed_at, failure_reason)
+         VALUES (?, 'stripe', ?, ?, ?, ?)`;
+  const res = await c.execute(sql, [
+    input.eventId,
+    input.eventType,
+    input.processingStatus,
+    new Date().toISOString(),
+    input.failureReason ?? null,
+  ]);
+  return res.rowCount > 0;
 }
 
 // --- Email Deliveries ---
-export function recordEmailDelivery(input: {
+export async function recordEmailDelivery(input: {
   orderId: string | null;
   emailType: EmailDeliveryRecord["emailType"];
   recipient: string;
   deliveryStatus: EmailDeliveryRecord["deliveryStatus"];
   providerMessageId?: string | null;
   failureReason?: string | null;
-}): EmailDeliveryRecord {
+}): Promise<EmailDeliveryRecord> {
+  const c = await db();
   const id = `eml_${crypto.randomUUID()}`;
   const now = new Date().toISOString();
   const sentAt =
     input.deliveryStatus === "accepted" || input.deliveryStatus === "simulated" ? now : null;
-  getDb()
-    .prepare(
-      `INSERT INTO email_deliveries (
-        id, order_id, email_type, recipient, delivery_status,
-        provider_message_id, attempt_count, sent_at, failure_reason, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
-    )
-    .run(
+  await c.execute(
+    `INSERT INTO email_deliveries (
+      id, order_id, email_type, recipient, delivery_status,
+      provider_message_id, attempt_count, sent_at, failure_reason, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+    [
       id,
       input.orderId,
       input.emailType,
@@ -1088,8 +1223,9 @@ export function recordEmailDelivery(input: {
       input.providerMessageId ?? null,
       sentAt,
       input.failureReason ?? null,
-      now
-    );
+      now,
+    ]
+  );
 
   return {
     id,
@@ -1105,10 +1241,12 @@ export function recordEmailDelivery(input: {
   };
 }
 
-export function listEmailDeliveriesForOrder(orderId: string): EmailDeliveryRecord[] {
-  const rows = getDb()
-    .prepare("SELECT * FROM email_deliveries WHERE order_id = ? ORDER BY created_at DESC LIMIT 50")
-    .all(orderId) as Array<Record<string, unknown>>;
+export async function listEmailDeliveriesForOrder(orderId: string): Promise<EmailDeliveryRecord[]> {
+  const c = await db();
+  const rows = await c.queryAll<Record<string, unknown>>(
+    "SELECT * FROM email_deliveries WHERE order_id = ? ORDER BY created_at DESC LIMIT 50",
+    [orderId]
+  );
   return rows.map((row) => ({
     id: String(row.id),
     orderId: row.order_id ? String(row.order_id) : null,
@@ -1123,31 +1261,27 @@ export function listEmailDeliveriesForOrder(orderId: string): EmailDeliveryRecor
   }));
 }
 
-export function getEmailDiagnostics() {
-  const db = getDb();
-  const counts = db
-    .prepare(
-      `SELECT email_type, delivery_status, COUNT(*) AS cnt
-       FROM email_deliveries
-       GROUP BY email_type, delivery_status`
-    )
-    .all() as Array<{ email_type: string; delivery_status: string; cnt: number }>;
+export async function getEmailDiagnostics() {
+  const c = await db();
+  const counts = await c.queryAll<{ email_type: string; delivery_status: string; cnt: number | string }>(
+    `SELECT email_type, delivery_status, COUNT(*) AS cnt
+     FROM email_deliveries
+     GROUP BY email_type, delivery_status`
+  );
 
-  const rows = db
-    .prepare(
-      `SELECT ed.*, o.order_number
-       FROM email_deliveries ed
-       LEFT JOIN orders o ON o.id = ed.order_id
-       ORDER BY ed.created_at DESC
-       LIMIT 100`
-    )
-    .all() as Array<Record<string, unknown>>;
+  const rows = await c.queryAll<Record<string, unknown>>(
+    `SELECT ed.*, o.order_number
+     FROM email_deliveries ed
+     LEFT JOIN orders o ON o.id = ed.order_id
+     ORDER BY ed.created_at DESC
+     LIMIT 100`
+  );
 
   return {
-    counts: counts.map((c) => ({
-      emailType: c.email_type,
-      deliveryStatus: c.delivery_status,
-      count: Number(c.cnt),
+    counts: counts.map((row) => ({
+      emailType: row.email_type,
+      deliveryStatus: row.delivery_status,
+      count: Number(row.cnt),
     })),
     deliveries: rows.map((row) => ({
       id: String(row.id),
@@ -1164,28 +1298,31 @@ export function getEmailDiagnostics() {
 }
 
 // --- Settings ---
-export function getStoreSettings(): StoreSettingsRecord {
-  const row = getDb()
-    .prepare("SELECT * FROM store_settings WHERE id = 'default'")
-    .get() as Record<string, unknown>;
+export async function getStoreSettings(client?: DbClient): Promise<StoreSettingsRecord> {
+  const c = await db(client);
+  const row = await c.queryOne<Record<string, unknown>>(
+    "SELECT * FROM store_settings WHERE id = 'default'"
+  );
+  if (!row) {
+    throw new Error("Default store_settings row is missing. Run database migrations.");
+  }
   return mapSettings(row);
 }
 
-export function updateStoreSettings(
+export async function updateStoreSettings(
   patch: Partial<Omit<StoreSettingsRecord, "id" | "updatedAt">>
-): StoreSettingsRecord {
-  const current = getStoreSettings();
+): Promise<StoreSettingsRecord> {
+  const c = await db();
+  const current = await getStoreSettings(c);
   const now = new Date().toISOString();
-  getDb()
-    .prepare(
-      `UPDATE store_settings SET
-        business_name = ?, legal_entity = ?, support_email = ?, store_status = ?,
-        checkout_enabled = ?, download_expiry_days = ?, max_downloads = ?,
-        refund_revokes_access = ?, replacement_asset_behavior = ?,
-        announcement_banner = ?, updated_at = ?
-      WHERE id = 'default'`
-    )
-    .run(
+  await c.execute(
+    `UPDATE store_settings SET
+      business_name = ?, legal_entity = ?, support_email = ?, store_status = ?,
+      checkout_enabled = ?, download_expiry_days = ?, max_downloads = ?,
+      refund_revokes_access = ?, replacement_asset_behavior = ?,
+      announcement_banner = ?, updated_at = ?
+    WHERE id = 'default'`,
+    [
       patch.businessName ?? current.businessName,
       patch.legalEntity ?? current.legalEntity,
       patch.supportEmail ?? current.supportEmail,
@@ -1196,27 +1333,27 @@ export function updateStoreSettings(
       (patch.refundRevokesAccess ?? current.refundRevokesAccess) ? 1 : 0,
       patch.replacementAssetBehavior ?? current.replacementAssetBehavior,
       patch.announcementBanner ?? current.announcementBanner,
-      now
-    );
-  return getStoreSettings();
+      now,
+    ]
+  );
+  return getStoreSettings(c);
 }
 
 // --- Admin Audit Logs ---
-export function recordAdminAuditLog(input: {
+export async function recordAdminAuditLog(input: {
   actorEmail: string;
   action: string;
   targetType: string;
   targetId?: string | null;
   outcome: "success" | "failure";
   detail?: string | null;
-}): void {
+}): Promise<void> {
+  const c = await db();
   const id = `aud_${crypto.randomUUID()}`;
-  getDb()
-    .prepare(
-      `INSERT INTO admin_audit_logs (id, actor_email, action, target_type, target_id, outcome, detail, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
+  await c.execute(
+    `INSERT INTO admin_audit_logs (id, actor_email, action, target_type, target_id, outcome, detail, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
       id,
       input.actorEmail,
       input.action,
@@ -1224,14 +1361,17 @@ export function recordAdminAuditLog(input: {
       input.targetId ?? null,
       input.outcome,
       input.detail ? input.detail.slice(0, 300) : null,
-      new Date().toISOString()
-    );
+      new Date().toISOString(),
+    ]
+  );
 }
 
-export function listRecentAuditLogs(limit = 30): AdminAuditLogRecord[] {
-  const rows = getDb()
-    .prepare("SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT ?")
-    .all(Math.min(limit, 200)) as Array<Record<string, unknown>>;
+export async function listRecentAuditLogs(limit = 30): Promise<AdminAuditLogRecord[]> {
+  const c = await db();
+  const rows = await c.queryAll<Record<string, unknown>>(
+    "SELECT * FROM admin_audit_logs ORDER BY created_at DESC LIMIT ?",
+    [Math.min(limit, 200)]
+  );
   return rows.map((r) => ({
     id: String(r.id),
     actorEmail: String(r.actor_email),
@@ -1245,34 +1385,32 @@ export function listRecentAuditLogs(limit = 30): AdminAuditLogRecord[] {
 }
 
 // --- Admin Dashboard Metrics & Activity ---
-export function getDashboardMetrics(environment: EnvironmentMode): DashboardMetrics {
-  const db = getDb();
-  const agg = db
-    .prepare(
-      `SELECT
-        COUNT(*) AS total_orders,
-        SUM(CASE WHEN payment_status = 'paid' THEN 1 ELSE 0 END) AS paid_orders,
-        SUM(CASE WHEN payment_status = 'pending' THEN 1 ELSE 0 END) AS pending_orders,
-        SUM(CASE WHEN payment_status IN ('payment_failed', 'expired') THEN 1 ELSE 0 END) AS failed_orders,
-        SUM(CASE WHEN payment_status = 'refunded' THEN 1 ELSE 0 END) AS refunded_orders,
-        SUM(CASE WHEN payment_status = 'disputed' THEN 1 ELSE 0 END) AS disputed_orders,
-        COALESCE(SUM(CASE WHEN payment_status IN ('paid', 'refunded', 'disputed') THEN amount_total ELSE 0 END), 0) AS gross_sales,
-        COALESCE(SUM(CASE WHEN payment_status = 'refunded' THEN amount_total ELSE 0 END), 0) AS refund_total,
-        COALESCE(SUM(CASE WHEN payment_status = 'paid' THEN amount_tax ELSE 0 END), 0) AS tax_collected
-       FROM orders WHERE environment = ?`
-    )
-    .get(environment) as Record<string, number | null>;
+export async function getDashboardMetrics(environment: EnvironmentMode): Promise<DashboardMetrics> {
+  const c = await db();
+  const agg = await c.queryOne<Record<string, number | string | null>>(
+    `SELECT
+      COUNT(*) AS total_orders,
+      SUM(CASE WHEN payment_status = 'paid' THEN 1 ELSE 0 END) AS paid_orders,
+      SUM(CASE WHEN payment_status = 'pending' THEN 1 ELSE 0 END) AS pending_orders,
+      SUM(CASE WHEN payment_status IN ('payment_failed', 'expired') THEN 1 ELSE 0 END) AS failed_orders,
+      SUM(CASE WHEN payment_status = 'refunded' THEN 1 ELSE 0 END) AS refunded_orders,
+      SUM(CASE WHEN payment_status = 'disputed' THEN 1 ELSE 0 END) AS disputed_orders,
+      COALESCE(SUM(CASE WHEN payment_status IN ('paid', 'refunded', 'disputed') THEN amount_total ELSE 0 END), 0) AS gross_sales,
+      COALESCE(SUM(CASE WHEN payment_status = 'refunded' THEN amount_total ELSE 0 END), 0) AS refund_total,
+      COALESCE(SUM(CASE WHEN payment_status = 'paid' THEN amount_tax ELSE 0 END), 0) AS tax_collected
+     FROM orders WHERE environment = ?`,
+    [environment]
+  );
 
-  const dlRow = db
-    .prepare(
-      `SELECT
-        SUM(CASE WHEN de.outcome = 'allowed' THEN 1 ELSE 0 END) AS allowed_dl,
-        SUM(CASE WHEN de.outcome != 'allowed' THEN 1 ELSE 0 END) AS failed_dl
-       FROM download_events de
-       JOIN orders o ON o.id = de.order_id
-       WHERE o.environment = ?`
-    )
-    .get(environment) as { allowed_dl: number | null; failed_dl: number | null };
+  const dlRow = await c.queryOne<{ allowed_dl: number | string | null; failed_dl: number | string | null }>(
+    `SELECT
+      SUM(CASE WHEN de.outcome = 'allowed' THEN 1 ELSE 0 END) AS allowed_dl,
+      SUM(CASE WHEN de.outcome != 'allowed' THEN 1 ELSE 0 END) AS failed_dl
+     FROM download_events de
+     JOIN orders o ON o.id = de.order_id
+     WHERE o.environment = ?`,
+    [environment]
+  );
 
   const gross = Number(agg?.gross_sales ?? 0);
   const refunds = Number(agg?.refund_total ?? 0);
@@ -1291,13 +1429,13 @@ export function getDashboardMetrics(environment: EnvironmentMode): DashboardMetr
     netSalesCents: Math.max(0, gross - refunds),
     totalDownloads: Number(dlRow?.allowed_dl ?? 0),
     failedDownloads: Number(dlRow?.failed_dl ?? 0),
-    recentOrders: listOrders({ environment, limit: 8 }),
+    recentOrders: await listOrders({ environment, limit: 8 }),
   };
 }
 
-export function listRecentActivity(environment: EnvironmentMode, limit = 15): ActivityItem[] {
+export async function listRecentActivity(environment: EnvironmentMode, limit = 15): Promise<ActivityItem[]> {
   const items: ActivityItem[] = [];
-  for (const o of listOrders({ environment, limit: 8 })) {
+  for (const o of await listOrders({ environment, limit: 8 })) {
     items.push({
       id: `act_ord_${o.id}`,
       category: "order",
@@ -1312,7 +1450,7 @@ export function listRecentActivity(environment: EnvironmentMode, limit = 15): Ac
       createdAt: o.updatedAt || o.createdAt,
     });
   }
-  const dl = getDownloadDiagnostics(environment).events.slice(0, 6);
+  const dl = (await getDownloadDiagnostics(environment)).events.slice(0, 6);
   for (const e of dl) {
     items.push({
       id: `act_dl_${e.id}`,
@@ -1323,7 +1461,7 @@ export function listRecentActivity(environment: EnvironmentMode, limit = 15): Ac
       createdAt: e.createdAt,
     });
   }
-  for (const a of listRecentAuditLogs(6)) {
+  for (const a of await listRecentAuditLogs(6)) {
     items.push({
       id: `act_aud_${a.id}`,
       category: "admin",
@@ -1339,27 +1477,29 @@ export function listRecentActivity(environment: EnvironmentMode, limit = 15): Ac
 }
 
 // --- Admin Sessions ---
-export function createAdminSessionRecord(input: {
+export async function createAdminSessionRecord(input: {
   tokenHash: string;
   adminEmail: string;
   expiresAt: string;
-}): void {
+}): Promise<void> {
+  const c = await db();
   const id = `sess_${crypto.randomUUID()}`;
-  getDb()
-    .prepare(
-      "INSERT INTO admin_sessions (id, token_hash, admin_email, expires_at, created_at) VALUES (?, ?, ?, ?, ?)"
-    )
-    .run(id, input.tokenHash, input.adminEmail, input.expiresAt, new Date().toISOString());
+  await c.execute(
+    "INSERT INTO admin_sessions (id, token_hash, admin_email, expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
+    [id, input.tokenHash, input.adminEmail, input.expiresAt, new Date().toISOString()]
+  );
 }
 
-export function getAdminSessionByTokenHash(tokenHash: string): {
+export async function getAdminSessionByTokenHash(tokenHash: string): Promise<{
   id: string;
   adminEmail: string;
   expiresAt: string;
-} | null {
-  const row = getDb()
-    .prepare("SELECT id, admin_email, expires_at FROM admin_sessions WHERE token_hash = ?")
-    .get(tokenHash) as Record<string, unknown> | undefined;
+} | null> {
+  const c = await db();
+  const row = await c.queryOne<Record<string, unknown>>(
+    "SELECT id, admin_email, expires_at FROM admin_sessions WHERE token_hash = ?",
+    [tokenHash]
+  );
   if (!row) return null;
   return {
     id: String(row.id),
@@ -1368,6 +1508,7 @@ export function getAdminSessionByTokenHash(tokenHash: string): {
   };
 }
 
-export function deleteAdminSessionByTokenHash(tokenHash: string): void {
-  getDb().prepare("DELETE FROM admin_sessions WHERE token_hash = ?").run(tokenHash);
+export async function deleteAdminSessionByTokenHash(tokenHash: string): Promise<void> {
+  const c = await db();
+  await c.execute("DELETE FROM admin_sessions WHERE token_hash = ?", [tokenHash]);
 }

@@ -22,7 +22,7 @@ export async function GET(request: Request) {
       : "created_at"
   ) as "created_at" | "amount_total" | "order_number" | "payment_status";
 
-  const result = listOrdersPaginated({
+  const result = await listOrdersPaginated({
     search: url.searchParams.get("search") || undefined,
     status: url.searchParams.get("status") || undefined,
     fulfillmentStatus: url.searchParams.get("fulfillmentStatus") || undefined,

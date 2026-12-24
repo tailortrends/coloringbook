@@ -10,12 +10,15 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "seed:test-pdf": "tsx scripts/generate-test-pdf.ts",
+    "db:migrate": "tsx scripts/migrate.ts",
     "admin:hash-password": "tsx scripts/hash-password.ts",
     "admin:set-password": "tsx scripts/set-admin-password.ts"
   },
   "dependencies": {
+    "@vercel/blob": "^3.0.1",
     "next": "^15.3.3",
     "pdf-lib": "^1.17.1",
+    "pg": "^8.23.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "stripe": "^18.2.1",
@@ -23,6 +26,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.15.30",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "tsx": "^4.19.4",

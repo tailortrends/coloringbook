@@ -28,7 +28,7 @@ export async function POST(request: Request) {
   }
 
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
-  const rl = checkRateLimit(`admin_login:${hashIp(ip) || "local"}`, 10, 15 * 60_000);
+  const rl = await checkRateLimit(`admin_login:${hashIp(ip) || "local"}`, 10, 15 * 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Too many sign-in attempts. Please wait 15 minutes and try again." },
@@ -62,7 +62,7 @@ export async function POST(request: Request) {
 
   const normalizedEmail = parsed.data.email.trim().toLowerCase();
   if (!verifyAdminCredentials(normalizedEmail, parsed.data.password)) {
-    recordAdminAuditLog({
+    await recordAdminAuditLog({
       actorEmail: normalizedEmail,
       action: "admin.login",
       targetType: "session",
@@ -72,8 +72,8 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid email or password." }, { status: 401 });
   }
 
-  const { cookieValue, expiresAt } = createAdminSession(normalizedEmail);
-  recordAdminAuditLog({
+  const { cookieValue, expiresAt } = await createAdminSession(normalizedEmail);
+  await recordAdminAuditLog({
     actorEmail: normalizedEmail,
     action: "admin.login",
     targetType: "session",
@@ -84,7 +84,7 @@ export async function POST(request: Request) {
   response.cookies.set(ADMIN_COOKIE_NAME, cookieValue, {
     httpOnly: true,
     sameSite: "lax",
-    secure: env.APP_ENV === "production",
+    secure: env.APP_ENV === "production" || env.isVercel,
     path: "/",
     expires: expiresAt,
   });

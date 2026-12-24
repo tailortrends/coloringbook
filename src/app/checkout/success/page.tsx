@@ -17,7 +17,7 @@ export default async function CheckoutSuccessPage({
   searchParams: Promise<{ session_id?: string }>;
 }) {
   const params = await searchParams;
-  const settings = getStoreSettings();
+  const settings = await getStoreSettings();
   return (
     <>
       <SiteHeader announcement={settings.announcementBanner} />

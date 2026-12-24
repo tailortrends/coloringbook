@@ -18,7 +18,7 @@ export async function POST(
   if (auth instanceof NextResponse) return auth;
 
   const { id } = await context.params;
-  const order = getOrderById(id);
+  const order = await getOrderById(id);
   if (!order) {
     return NextResponse.json({ error: "Order not found." }, { status: 404 });
   }
@@ -29,12 +29,12 @@ export async function POST(
     );
   }
 
-  const asset = getActiveDigitalAssetForProduct(order.productId);
+  const asset = await getActiveDigitalAssetForProduct(order.productId);
   if (!asset) {
     return NextResponse.json({ error: "No active digital asset found for product." }, { status: 503 });
   }
 
-  const { entitlement, rawToken } = issueEntitlementForOrder({
+  const { entitlement, rawToken } = await issueEntitlementForOrder({
     orderId: order.id,
     digitalAssetId: asset.id,
     revokeExisting: true,

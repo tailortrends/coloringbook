@@ -17,7 +17,7 @@ export default async function DownloadPage(context: {
   params: Promise<{ token: string }>;
 }) {
   const { token } = await context.params;
-  const settings = getStoreSettings();
+  const settings = await getStoreSettings();
   const validation = await validateDownloadToken(token);
 
   if (!validation.ok) {

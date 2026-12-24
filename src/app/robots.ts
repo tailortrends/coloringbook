@@ -1,7 +1,19 @@
 import type { MetadataRoute } from "next";
-import { getPublicAppUrl } from "@/lib/env";
+import { getPublicAppUrl, isStagingOrPreview } from "@/lib/env";
+
+export const dynamic = "force-dynamic";
 
 export default function robots(): MetadataRoute.Robots {
+  if (isStagingOrPreview()) {
+    return {
+      rules: [
+        {
+          userAgent: "*",
+          disallow: "/",
+        },
+      ],
+    };
+  }
   const base = getPublicAppUrl();
   return {
     rules: [

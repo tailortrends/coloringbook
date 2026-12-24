@@ -9,8 +9,10 @@ export const metadata: Metadata = {
   description: "Help with downloading, opening, and printing your TailorMade Coloring Book PDF.",
 };
 
-export default function SupportPage() {
-  const settings = getStoreSettings();
+export const dynamic = "force-dynamic";
+
+export default async function SupportPage() {
+  const settings = await getStoreSettings();
   return (
     <>
       <SiteHeader announcement={settings.announcementBanner} />

@@ -1,7 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
-import { getEnv, isPlaceholderValue, isS3StorageConfigured, isValidScryptHash } from "@/lib/env";
-import { getDb } from "@/lib/db/schema";
+import {
+  getEnv,
+  isPlaceholderValue,
+  isPostgresConfigured,
+  isS3StorageConfigured,
+  isValidScryptHash,
+  isVercelBlobConfigured,
+} from "@/lib/env";
+import { pingDatabase } from "@/lib/db/client";
 import {
   getActiveDigitalAssetForProduct,
   getProductBySlug,
@@ -18,27 +25,28 @@ export async function buildSystemHealthReport(): Promise<{
     productReady: boolean;
     emailReady: boolean;
     productionReady: boolean;
+    dbDialect: "postgres" | "sqlite";
+    storageProvider: string;
+    storagePersistent: boolean;
   };
 }> {
   const env = getEnv();
   const checks: HealthCheckItem[] = [];
 
-  // 1. Database reachability
-  let dbOk = false;
-  try {
-    const row = getDb().prepare("SELECT 1 AS ok").get() as { ok: number };
-    dbOk = row?.ok === 1;
-  } catch {
-    dbOk = false;
-  }
+  // 1. Database reachability (distinguishing Persistent Postgres vs Local SQLite)
+  const dbPing = await pingDatabase();
   checks.push({
     key: "database",
-    label: "SQLite Database",
+    label: dbPing.dialect === "postgres" ? "PostgreSQL Database (Persistent)" : "SQLite Database (Local Only)",
     category: "local",
-    status: dbOk ? "connected" : "unreachable",
-    detail: dbOk
-      ? `Reachable at ${env.SQLITE_DB_PATH}`
-      : "Database query failed.",
+    status: dbPing.ok ? (dbPing.isPersistent ? "connected" : "test_mode") : "unreachable",
+    detail: !dbPing.ok
+      ? `Database check failed: ${dbPing.error || "unreachable"}`
+      : dbPing.dialect === "postgres"
+        ? "Connected to managed PostgreSQL (persistent across serverless instances)."
+        : env.isVercel
+          ? "WARNING: Ephemeral /tmp SQLite on Vercel. Configure DATABASE_URL for persistence."
+          : `Local SQLite reachable at ${env.SQLITE_DB_PATH} (development only).`,
   });
 
   // 2. Application environment & URL
@@ -130,8 +138,9 @@ export async function buildSystemHealthReport(): Promise<{
   // 5. Private storage & Active PDF
   const storage = getPrivateStorage();
   const s3Ready = isS3StorageConfigured(env);
-  const product = getProductBySlug("space-explorers");
-  const activeAsset = product ? getActiveDigitalAssetForProduct(product.id) : null;
+  const blobReady = isVercelBlobConfigured(env);
+  const product = dbPing.ok ? await getProductBySlug("space-explorers") : null;
+  const activeAsset = product ? await getActiveDigitalAssetForProduct(product.id) : null;
   let assetExists = false;
   if (activeAsset) {
     assetExists = await storage.exists(activeAsset.privateStorageKey).catch(() => false);
@@ -141,18 +150,20 @@ export async function buildSystemHealthReport(): Promise<{
     key: "private_storage",
     label: "Private File Storage",
     category: "digital_product",
-    status: s3Ready
+    status: blobReady || s3Ready
       ? "configured"
       : env.isVercel
         ? "requires_owner_action"
         : assetExists || fs.existsSync(path.resolve(process.cwd(), env.PRIVATE_STORAGE_DIR))
           ? "connected"
           : "missing",
-    detail: s3Ready
-      ? `Persistent S3/R2 bucket configured (${env.S3_BUCKET}). Direct browser uploads enabled.`
-      : env.isVercel
-        ? "Vercel serverless ephemeral /tmp storage active. Configure S3/R2 for durable uploads (>4.5 MB)."
-        : `Local private storage (${env.PRIVATE_STORAGE_DIR}, outside /public, max ${env.MAX_PDF_UPLOAD_MB} MB).`,
+    detail: blobReady
+      ? "Persistent Vercel Private Blob store configured (private access, direct client uploads enabled)."
+      : s3Ready
+        ? `Persistent S3/R2 bucket configured (${env.S3_BUCKET}). Direct browser uploads enabled.`
+        : env.isVercel
+          ? "Vercel serverless ephemeral /tmp storage active. Configure private object storage for durable uploads."
+          : `Local private storage (${env.PRIVATE_STORAGE_DIR}, outside /public, max ${env.MAX_PDF_UPLOAD_MB} MB).`,
   });
 
   checks.push({
@@ -169,7 +180,7 @@ export async function buildSystemHealthReport(): Promise<{
       : !assetExists
         ? "Database references an asset file that is missing from private storage."
         : activeAsset.isTestEdition
-          ? `TEST EDITION attached (${activeAsset.pageCount} pages, v${activeAsset.version}). Upload the final customer PDF before live launch.`
+          ? `TEST EDITION attached (${activeAsset.pageCount} pages, v${activeAsset.version}). Promote the approved commercial PDF before live launch.`
           : `Ready: v${activeAsset.version} (${activeAsset.pageCount} pages, SHA-256 verified).`,
   });
 
@@ -185,28 +196,31 @@ export async function buildSystemHealthReport(): Promise<{
     status: resendConfigured ? "configured" : "test_mode",
     detail: resendConfigured
       ? `Resend API configured (from ${env.EMAIL_FROM}).`
-      : "Using local .local-outbox/ simulation. Configure RESEND_API_KEY for real inbox delivery.",
+      : "Using local simulated delivery (no external emails sent). Configure RESEND_API_KEY and verify domain DNS for real inbox delivery.",
   });
 
-  // 7. Production infrastructure blockers
+  // 7. Production infrastructure readiness
+  const pgConfigured = isPostgresConfigured(env);
   checks.push({
     key: "prod_db",
-    label: "Production Managed Database (Postgres)",
+    label: "Managed Database (PostgreSQL)",
     category: "production_infra",
-    status: process.env.DATABASE_URL ? "configured" : "requires_owner_action",
-    detail: process.env.DATABASE_URL
-      ? "DATABASE_URL is set."
-      : "Local SQLite does not persist on Vercel Serverless. Provision Postgres before live launch.",
+    status: pgConfigured && dbPing.ok ? "configured" : "requires_owner_action",
+    detail: pgConfigured && dbPing.ok
+      ? "PostgreSQL DATABASE_URL is connected and migrated."
+      : "Provision managed PostgreSQL and set DATABASE_URL before live launch.",
   });
 
   checks.push({
     key: "prod_storage",
-    label: "Production Private Object Storage (R2/S3)",
+    label: "Persistent Private Object Storage",
     category: "production_infra",
-    status: s3Ready ? "configured" : "requires_owner_action",
-    detail: s3Ready
-      ? `S3/R2 private storage configured (${env.S3_BUCKET}).`
-      : "Local .private-storage/ is ephemeral on serverless hosting. Configure private R2/S3 before live launch.",
+    status: blobReady || s3Ready ? "configured" : "requires_owner_action",
+    detail: blobReady
+      ? "Vercel Private Blob configured (`access: private`)."
+      : s3Ready
+        ? `S3/R2 private storage configured (${env.S3_BUCKET}).`
+        : "Configure Vercel Private Blob or private R2/S3 before live launch.",
   });
 
   checks.push({
@@ -218,7 +232,7 @@ export async function buildSystemHealthReport(): Promise<{
   });
 
   // 8. Legal & Owner Review
-  const settings = getStoreSettings();
+  const settings = dbPing.ok ? await getStoreSettings() : null;
   const legalRoutesExist = ["privacy", "terms", "license", "refunds"].every((r) =>
     fs.existsSync(path.resolve(process.cwd(), `src/app/${r}/page.tsx`))
   );
@@ -237,17 +251,32 @@ export async function buildSystemHealthReport(): Promise<{
     label: "Sales Tax & Pricing Review",
     category: "legal_owner",
     status: "requires_owner_action",
-    detail: `Current price: $${((product?.priceCents ?? 699) / 100).toFixed(2)} USD. Support: ${settings.supportEmail}. Confirm digital goods tax policy before live launch.`,
+    detail: `Current price: $${((product?.priceCents ?? 699) / 100).toFixed(2)} USD. Support: ${settings?.supportEmail || env.SUPPORT_EMAIL}. Confirm digital goods tax policy before live launch.`,
   });
+
+  const prodReady =
+    env.APP_ENV === "production" &&
+    pgConfigured &&
+    dbPing.ok &&
+    (blobReady || s3Ready) &&
+    hasValidPw &&
+    !sessionPlaceholder &&
+    !dlPlaceholder &&
+    resendConfigured &&
+    Boolean(activeAsset && assetExists && !activeAsset.isTestEdition) &&
+    env.stripeMode === "live";
 
   return {
     checks,
     summary: {
-      localReady: dbOk && hasValidPw && !sessionPlaceholder && !dlPlaceholder,
-      sandboxReady: env.stripeMode === "test" && dbOk && assetExists,
+      localReady: dbPing.ok && hasValidPw && !sessionPlaceholder && !dlPlaceholder,
+      sandboxReady: env.stripeMode === "test" && dbPing.ok && assetExists,
       productReady: Boolean(activeAsset && assetExists && !activeAsset.isTestEdition),
       emailReady: resendConfigured,
-      productionReady: false,
+      productionReady: prodReady,
+      dbDialect: dbPing.dialect,
+      storageProvider: storage.name,
+      storagePersistent: storage.isPersistent,
     },
   };
 }

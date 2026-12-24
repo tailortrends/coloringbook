@@ -14,14 +14,14 @@ export async function POST(
   if (auth instanceof NextResponse) return auth;
 
   const { id } = await context.params;
-  const order = getOrderById(id);
+  const order = await getOrderById(id);
   if (!order) {
     return NextResponse.json({ error: "Order not found." }, { status: 404 });
   }
 
   try {
     const result = await reconcilePendingOrderFromStripe(order);
-    recordAdminAuditLog({
+    await recordAdminAuditLog({
       actorEmail: auth.email,
       action: "order.reconcile",
       targetType: "order",
@@ -37,7 +37,7 @@ export async function POST(
     });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Stripe reconciliation error";
-    recordAdminAuditLog({
+    await recordAdminAuditLog({
       actorEmail: auth.email,
       action: "order.reconcile",
       targetType: "order",

@@ -24,31 +24,34 @@ export async function GET(
   if (auth instanceof NextResponse) return auth;
 
   const { id } = await context.params;
-  const order = getOrderById(id);
+  const order = await getOrderById(id);
   if (!order) {
     return NextResponse.json({ error: "Order not found." }, { status: 404 });
   }
 
-  const product = getProductById(order.productId);
-  const settings = getStoreSettings();
-  const allowedDownloads = countAllowedDownloadsForOrder(order.id);
-  const entitlements = listEntitlementsForOrder(order.id).map((e) => {
-    const asset = getDigitalAssetById(e.digitalAssetId);
-    return {
-      id: e.id,
-      digitalAssetId: e.digitalAssetId,
-      status: e.status,
-      expiresAt: e.expiresAt,
-      maximumDownloads: e.maximumDownloads,
-      downloadCount: e.downloadCount,
-      createdAt: e.createdAt,
-      revokedAt: e.revokedAt,
-      lastDownloadedAt: e.lastDownloadedAt,
-      assetVersion: asset?.version ?? null,
-      assetFilename: asset?.originalFilename ?? null,
-      assetIsTest: asset?.isTestEdition ?? false,
-    };
-  });
+  const product = await getProductById(order.productId);
+  const settings = await getStoreSettings();
+  const allowedDownloads = await countAllowedDownloadsForOrder(order.id);
+  const rawEntitlements = await listEntitlementsForOrder(order.id);
+  const entitlements = await Promise.all(
+    rawEntitlements.map(async (e) => {
+      const asset = await getDigitalAssetById(e.digitalAssetId);
+      return {
+        id: e.id,
+        digitalAssetId: e.digitalAssetId,
+        status: e.status,
+        expiresAt: e.expiresAt,
+        maximumDownloads: e.maximumDownloads,
+        downloadCount: e.downloadCount,
+        createdAt: e.createdAt,
+        revokedAt: e.revokedAt,
+        lastDownloadedAt: e.lastDownloadedAt,
+        assetVersion: asset?.version ?? null,
+        assetFilename: asset?.originalFilename ?? null,
+        assetIsTest: asset?.isTestEdition ?? false,
+      };
+    })
+  );
 
   return NextResponse.json(
     {
@@ -64,9 +67,9 @@ export async function GET(
       downloadsRemaining: Math.max(0, settings.maxDownloads - allowedDownloads),
       maxDownloads: settings.maxDownloads,
       entitlements,
-      downloadEvents: listDownloadEventsForOrder(order.id),
-      emailDeliveries: listEmailDeliveriesForOrder(order.id),
-      recentWebhookEvents: listRecentWebhookEvents(10),
+      downloadEvents: await listDownloadEventsForOrder(order.id),
+      emailDeliveries: await listEmailDeliveriesForOrder(order.id),
+      recentWebhookEvents: await listRecentWebhookEvents(10),
     },
     { headers: { "Cache-Control": "private, no-store, max-age=0" } }
   );

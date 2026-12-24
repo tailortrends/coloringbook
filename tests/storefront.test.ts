@@ -73,6 +73,8 @@ beforeEach(() => {
   if (fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
   process.env.APP_ENV = "test";
   process.env.ALLOW_LIVE_STRIPE = "false";
+  process.env.DATABASE_URL = "";
+  process.env.PRIVATE_STORAGE_PROVIDER = "local";
   process.env.STRIPE_SECRET_KEY = "sk_test_dummy_for_unit_tests";
   process.env.SQLITE_DB_PATH = dbFile;
   process.env.PRIVATE_STORAGE_DIR = storageDir;
@@ -132,10 +134,10 @@ describe("Security guards & crypto", () => {
     await expect(storage.getBuffer("../../etc/passwd")).rejects.toThrow();
   });
 
-  it("enforces sliding-window rate limits", () => {
-    expect(checkRateLimit("k1", 2, 60_000).allowed).toBe(true);
-    expect(checkRateLimit("k1", 2, 60_000).allowed).toBe(true);
-    const blocked = checkRateLimit("k1", 2, 60_000);
+  it("enforces sliding-window rate limits", async () => {
+    expect((await checkRateLimit("k1", 2, 60_000)).allowed).toBe(true);
+    expect((await checkRateLimit("k1", 2, 60_000)).allowed).toBe(true);
+    const blocked = await checkRateLimit("k1", 2, 60_000);
     expect(blocked.allowed).toBe(false);
     expect(blocked.retryAfterSeconds).toBeGreaterThan(0);
   });
@@ -162,7 +164,7 @@ describe("PDF validation", () => {
 describe("Stripe reconciliation, webhook idempotency & state machine", () => {
   it("reconciles a paid Stripe session when webhook never arrived, then handles delayed webhook idempotently", async () => {
     await seedAsset();
-    const order = createPendingOrder({
+    const order = await createPendingOrder({
       productId: INITIAL_PRODUCT_ID,
       amountSubtotal: 699,
       currency: "usd",
@@ -187,19 +189,19 @@ describe("Stripe reconciliation, webhook idempotency & state machine", () => {
     // 1. Success-page reconciliation fulfills pending order without webhook
     const r1 = await reconcileCheckoutSessionObject(paidSession, "status_reconcile");
     expect(r1.outcome).toBe("paid");
-    expect(getOrderById(order.id)?.paymentStatus).toBe("paid");
-    expect(getOrderById(order.id)?.fulfillmentStatus).toBe("fulfilled");
-    expect(listEntitlementsForOrder(order.id)).toHaveLength(1);
+    expect((await getOrderById(order.id))?.paymentStatus).toBe("paid");
+    expect((await getOrderById(order.id))?.fulfillmentStatus).toBe("fulfilled");
+    expect(await listEntitlementsForOrder(order.id)).toHaveLength(1);
     expect(
-      listEmailDeliveriesForOrder(order.id).filter((e) => e.emailType === "purchase_confirmation")
+      (await listEmailDeliveriesForOrder(order.id)).filter((e) => e.emailType === "purchase_confirmation")
     ).toHaveLength(1);
 
     // 2. Repeating reconciliation is idempotent (no duplicate entitlement or email)
     const r2 = await reconcileCheckoutSessionObject(paidSession, "status_reconcile");
     expect(r2.outcome).toBe("already_paid");
-    expect(listEntitlementsForOrder(order.id)).toHaveLength(1);
+    expect(await listEntitlementsForOrder(order.id)).toHaveLength(1);
     expect(
-      listEmailDeliveriesForOrder(order.id).filter((e) => e.emailType === "purchase_confirmation")
+      (await listEmailDeliveriesForOrder(order.id)).filter((e) => e.emailType === "purchase_confirmation")
     ).toHaveLength(1);
 
     // 3. Delayed webhook arriving afterwards creates no duplicate entitlement or email
@@ -209,9 +211,9 @@ describe("Stripe reconciliation, webhook idempotency & state machine", () => {
       data: { object: paidSession },
     } as unknown as Stripe.Event);
     expect(whResult.status).toBe("processed");
-    expect(listEntitlementsForOrder(order.id)).toHaveLength(1);
+    expect(await listEntitlementsForOrder(order.id)).toHaveLength(1);
     expect(
-      listEmailDeliveriesForOrder(order.id).filter((e) => e.emailType === "purchase_confirmation")
+      (await listEmailDeliveriesForOrder(order.id)).filter((e) => e.emailType === "purchase_confirmation")
     ).toHaveLength(1);
 
     // 4. Delayed failure event never overwrites paid order
@@ -221,12 +223,12 @@ describe("Stripe reconciliation, webhook idempotency & state machine", () => {
       data: { object: paidSession },
     } as unknown as Stripe.Event);
     expect(failAfterPaid.status).toBe("processed");
-    expect(getOrderById(order.id)?.paymentStatus).toBe("paid");
+    expect((await getOrderById(order.id))?.paymentStatus).toBe("paid");
   });
 
   it("rejects amount, currency, session-mapping, and test/live mismatches during reconciliation", async () => {
     await seedAsset();
-    const order = createPendingOrder({
+    const order = await createPendingOrder({
       productId: INITIAL_PRODUCT_ID,
       amountSubtotal: 699,
       currency: "usd",
@@ -269,13 +271,13 @@ describe("Stripe reconciliation, webhook idempotency & state machine", () => {
     );
     expect(wrongMapping.outcome).toBe("not_found");
 
-    expect(getOrderById(order.id)?.paymentStatus).toBe("pending");
-    expect(listEntitlementsForOrder(order.id)).toHaveLength(0);
+    expect((await getOrderById(order.id))?.paymentStatus).toBe("pending");
+    expect(await listEntitlementsForOrder(order.id)).toHaveLength(0);
   });
 
   it("handles expired sessions cleanly and never grants access", async () => {
     await seedAsset();
-    const order = createPendingOrder({
+    const order = await createPendingOrder({
       productId: INITIAL_PRODUCT_ID,
       amountSubtotal: 699,
       currency: "usd",
@@ -297,14 +299,13 @@ describe("Stripe reconciliation, webhook idempotency & state machine", () => {
     );
 
     expect(expired.outcome).toBe("expired");
-    expect(getOrderById(order.id)?.paymentStatus).toBe("expired");
-    expect(listEntitlementsForOrder(order.id)).toHaveLength(0);
+    expect((await getOrderById(order.id))?.paymentStatus).toBe("expired");
+    expect(await listEntitlementsForOrder(order.id)).toHaveLength(0);
   });
 
   it("does not roll back paid order if email provider throws", async () => {
     await seedAsset();
-    // Force Resend with invalid unreachable mock or missing key? Verify local failure is safe:
-    const order = createPendingOrder({
+    const order = await createPendingOrder({
       productId: INITIAL_PRODUCT_ID,
       amountSubtotal: 699,
       currency: "usd",
@@ -333,8 +334,8 @@ describe("Stripe reconciliation, webhook idempotency & state machine", () => {
         "webhook"
       );
       expect(res.outcome).toBe("paid");
-      expect(getOrderById(order.id)?.paymentStatus).toBe("paid");
-      expect(listEntitlementsForOrder(order.id)).toHaveLength(1);
+      expect((await getOrderById(order.id))?.paymentStatus).toBe("paid");
+      expect(await listEntitlementsForOrder(order.id)).toHaveLength(1);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -342,7 +343,7 @@ describe("Stripe reconciliation, webhook idempotency & state machine", () => {
 
   it("enforces order-level download limits across browser & email tokens and revokes on refund", async () => {
     const asset = await seedAsset();
-    const order = createPendingOrder({
+    const order = await createPendingOrder({
       productId: INITIAL_PRODUCT_ID,
       amountSubtotal: 699,
       currency: "usd",
@@ -372,9 +373,8 @@ describe("Stripe reconciliation, webhook idempotency & state machine", () => {
     expect((await processStripeWebhookEvent(paidEvent)).status).toBe("processed");
     expect((await processStripeWebhookEvent(paidEvent)).status).toBe("duplicate");
 
-    // Browser short-lived token (revokeExisting: false) does NOT revoke email token
-    updateStoreSettings({ maxDownloads: 1 });
-    const emailLink = issueEntitlementForOrder({
+    await updateStoreSettings({ maxDownloads: 1 });
+    const emailLink = await issueEntitlementForOrder({
       orderId: order.id,
       digitalAssetId: asset.id,
       revokeExisting: true,
@@ -382,7 +382,7 @@ describe("Stripe reconciliation, webhook idempotency & state machine", () => {
     expect(emailLink.entitlement.accessTokenHash).toBe(
       hashToken(emailLink.rawToken, process.env.DOWNLOAD_TOKEN_SECRET)
     );
-    const browserLink = issueEntitlementForOrder({
+    const browserLink = await issueEntitlementForOrder({
       orderId: order.id,
       digitalAssetId: asset.id,
       revokeExisting: false,
@@ -392,17 +392,15 @@ describe("Stripe reconciliation, webhook idempotency & state machine", () => {
     expect((await validateDownloadToken(emailLink.rawToken)).ok).toBe(true);
     expect((await validateDownloadToken(browserLink.rawToken)).ok).toBe(true);
 
-    // Exhaust order-level limit via browserLink
-    incrementDownloadCount(browserLink.entitlement.id);
-    recordDownloadEvent({
+    await incrementDownloadCount(browserLink.entitlement.id);
+    await recordDownloadEvent({
       entitlementId: browserLink.entitlement.id,
       orderId: order.id,
       outcome: "allowed",
     });
-    expect(countAllowedDownloadsForOrder(order.id)).toBe(1);
+    expect(await countAllowedDownloadsForOrder(order.id)).toBe(1);
 
-    // Even a brand-new fresh token cannot bypass the order-level cap
-    const freshAfterLimit = issueEntitlementForOrder({
+    const freshAfterLimit = await issueEntitlementForOrder({
       orderId: order.id,
       digitalAssetId: asset.id,
       revokeExisting: false,
@@ -411,20 +409,19 @@ describe("Stripe reconciliation, webhook idempotency & state machine", () => {
     expect(overOrderCap.ok).toBe(false);
     if (!overOrderCap.ok) expect(overOrderCap.reason).toBe("limit_reached");
 
-    // Refund revokes access and delayed checkout.session.completed cannot overwrite refunded state
     const refundEvent = {
       id: "evt_refund_1",
       type: "charge.refunded",
       data: { object: { payment_intent: "pi_test_999", refunded: true } },
     } as unknown as Stripe.Event;
     expect((await processStripeWebhookEvent(refundEvent)).status).toBe("processed");
-    expect(getOrderById(order.id)?.paymentStatus).toBe("refunded");
+    expect((await getOrderById(order.id))?.paymentStatus).toBe("refunded");
 
     const latePaid = await processStripeWebhookEvent({
       ...paidEvent,
       id: "evt_paid_after_refund",
     } as unknown as Stripe.Event);
     expect(latePaid.status).toBe("processed");
-    expect(getOrderById(order.id)?.paymentStatus).toBe("refunded");
+    expect((await getOrderById(order.id))?.paymentStatus).toBe("refunded");
   });
 });

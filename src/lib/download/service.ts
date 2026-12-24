@@ -50,7 +50,7 @@ export async function validateDownloadToken(
     };
   }
 
-  const entitlement = getEntitlementByRawToken(trimmed);
+  const entitlement = await getEntitlementByRawToken(trimmed);
   if (!entitlement) {
     return {
       ok: false,
@@ -59,10 +59,10 @@ export async function validateDownloadToken(
     };
   }
 
-  const order = getOrderById(entitlement.orderId);
+  const order = await getOrderById(entitlement.orderId);
   if (!order || order.paymentStatus !== "paid") {
     if (options?.logDenied) {
-      recordDownloadEvent({
+      await recordDownloadEvent({
         entitlementId: entitlement.id,
         orderId: entitlement.orderId,
         outcome: "denied_revoked",
@@ -79,7 +79,7 @@ export async function validateDownloadToken(
 
   if (entitlement.status !== "active") {
     if (options?.logDenied) {
-      recordDownloadEvent({
+      await recordDownloadEvent({
         entitlementId: entitlement.id,
         orderId: order.id,
         outcome: "denied_revoked",
@@ -96,7 +96,7 @@ export async function validateDownloadToken(
 
   if (new Date(entitlement.expiresAt).getTime() <= Date.now()) {
     if (options?.logDenied) {
-      recordDownloadEvent({
+      await recordDownloadEvent({
         entitlementId: entitlement.id,
         orderId: order.id,
         outcome: "denied_expired",
@@ -111,13 +111,13 @@ export async function validateDownloadToken(
     };
   }
 
-  const orderAllowedDownloads = countAllowedDownloadsForOrder(order.id);
+  const orderAllowedDownloads = await countAllowedDownloadsForOrder(order.id);
   if (
     entitlement.downloadCount >= entitlement.maximumDownloads ||
     orderAllowedDownloads >= entitlement.maximumDownloads
   ) {
     if (options?.logDenied) {
-      recordDownloadEvent({
+      await recordDownloadEvent({
         entitlementId: entitlement.id,
         orderId: order.id,
         outcome: "denied_limit",
@@ -132,17 +132,17 @@ export async function validateDownloadToken(
     };
   }
 
-  const product = getProductById(order.productId);
-  const settings = getStoreSettings();
+  const product = await getProductById(order.productId);
+  const settings = await getStoreSettings();
   const assetId =
     settings.replacementAssetBehavior === "latest_version" && product?.digitalAssetId
       ? product.digitalAssetId
       : entitlement.digitalAssetId;
 
-  const asset = getDigitalAssetById(assetId);
+  const asset = await getDigitalAssetById(assetId);
   if (!asset || asset.status !== "ready" || !product) {
     if (options?.logDenied) {
-      recordDownloadEvent({
+      await recordDownloadEvent({
         entitlementId: entitlement.id,
         orderId: order.id,
         outcome: "denied_missing_asset",
@@ -161,7 +161,7 @@ export async function validateDownloadToken(
   const exists = await storage.exists(asset.privateStorageKey);
   if (!exists) {
     if (options?.logDenied) {
-      recordDownloadEvent({
+      await recordDownloadEvent({
         entitlementId: entitlement.id,
         orderId: order.id,
         outcome: "denied_missing_asset",

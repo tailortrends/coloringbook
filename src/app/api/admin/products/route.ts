@@ -28,10 +28,13 @@ export async function GET() {
   const auth = await requireAdmin();
   if (auth instanceof NextResponse) return auth;
 
-  const products = listProducts().map((p) => ({
-    ...p,
-    assets: listDigitalAssetsForProduct(p.id),
-  }));
+  const rawProducts = await listProducts();
+  const products = await Promise.all(
+    rawProducts.map(async (p) => ({
+      ...p,
+      assets: await listDigitalAssetsForProduct(p.id),
+    }))
+  );
   return NextResponse.json({ products });
 }
 
@@ -55,7 +58,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const product = createProduct(parsed.data);
+    const product = await createProduct(parsed.data);
     return NextResponse.json({ product }, { status: 201 });
   } catch (err: unknown) {
     return NextResponse.json(

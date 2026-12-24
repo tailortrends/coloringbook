@@ -2,9 +2,15 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth/session";
-import { getProductById } from "@/lib/db/repository";
-import { getEnv, isS3StorageConfigured } from "@/lib/env";
+import { hashIp } from "@/lib/crypto";
+import {
+  cleanupExpiredUploadIntents,
+  createUploadIntent,
+  getProductById,
+} from "@/lib/db/repository";
+import { getEnv, isS3StorageConfigured, isVercelBlobConfigured } from "@/lib/env";
 import { sanitizeOriginalFilename } from "@/lib/pdf/validate";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { getPrivateStorage } from "@/lib/storage/private-storage";
 
 export const runtime = "nodejs";
@@ -26,8 +32,21 @@ export async function POST(
   const auth = await requireAdmin(request);
   if (auth instanceof NextResponse) return auth;
 
+  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+  const rl = await checkRateLimit(`admin_upload_intent:${auth.email}:${hashIp(ip) || "local"}`, 20, 10 * 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      {
+        error: "Too many upload requests. Please wait a few minutes before trying again.",
+        code: "RATE_LIMITED",
+        diagnosticId: diagId,
+      },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+
   const { id } = await context.params;
-  const product = getProductById(id);
+  const product = await getProductById(id);
   if (!product) {
     return NextResponse.json(
       { error: "Product not found.", code: "PRODUCT_NOT_FOUND", diagnosticId: diagId },
@@ -74,17 +93,38 @@ export async function POST(
     );
   }
 
-  // If private S3/R2 is configured, issue a constrained presigned PUT URL so the browser
-  // uploads large PDFs directly to private object storage (bypassing serverless limits).
-  if (isS3StorageConfigured(env)) {
+  // Opportunistically mark expired pending upload intents
+  await cleanupExpiredUploadIntents().catch(() => {});
+
+  // If persistent private storage (Vercel Private Blob or S3/R2) is configured,
+  // issue a narrowly scoped short-lived presigned PUT URL so large PDFs upload directly.
+  if (isVercelBlobConfigured(env) || isS3StorageConfigured(env)) {
     const storage = getPrivateStorage();
     const storageKey = storage.generateKey(product.slug, "pdf");
     if (storage.createPresignedPutUrl) {
       const expiresIn = 600;
-      const uploadUrl = storage.createPresignedPutUrl(storageKey, "application/pdf", expiresIn);
+      const uploadUrl = await storage.createPresignedPutUrl(
+        storageKey,
+        "application/pdf",
+        expiresIn,
+        maxBytes
+      );
+      const intent = await createUploadIntent({
+        productId: product.id,
+        storageProvider: storage.name,
+        storageKey,
+        originalFilename: safeName,
+        expectedSizeBytes: parsed.data.sizeBytes,
+        createdByEmail: auth.email,
+        diagnosticId: diagId,
+        ttlMinutes: 15,
+      });
+
       return NextResponse.json(
         {
           mode: "direct",
+          provider: storage.name,
+          intentId: intent.id,
           uploadUrl,
           storageKey,
           sanitizedFilename: safeName,
@@ -96,11 +136,11 @@ export async function POST(
     }
   }
 
-  // On Vercel Serverless without S3/R2, reject >4 MB cleanly before hitting opaque 413
+  // On Vercel Serverless without persistent storage, reject >4 MB cleanly before hitting opaque 413
   if (env.isVercel && parsed.data.sizeBytes > VERCEL_SAFE_PROXY_BYTES) {
     return NextResponse.json(
       {
-        error: `This file (${(parsed.data.sizeBytes / (1024 * 1024)).toFixed(1)} MB) exceeds Vercel's 4.5 MB serverless upload limit. Configure private S3 / Cloudflare R2 storage credentials in Vercel environment variables to enable direct uploads. Your current active book was not changed.`,
+        error: `This file (${(parsed.data.sizeBytes / (1024 * 1024)).toFixed(1)} MB) exceeds Vercel's 4.5 MB serverless upload limit. Configure persistent private object storage (Vercel Private Blob or S3/R2) to enable direct uploads. Your current active book was not changed.`,
         code: "SERVERLESS_STORAGE_REQUIRED",
         diagnosticId: diagId,
         activeAssetChanged: false,
@@ -112,6 +152,7 @@ export async function POST(
   return NextResponse.json(
     {
       mode: "proxy",
+      provider: "local",
       sanitizedFilename: safeName,
       diagnosticId: diagId,
     },

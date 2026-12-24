@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const envParam = url.searchParams.get("env");
   const environment: EnvironmentMode = envParam === "live" ? "live" : "test";
-  return NextResponse.json(getDownloadDiagnostics(environment), {
+  return NextResponse.json(await getDownloadDiagnostics(environment), {
     headers: { "Cache-Control": "private, no-store, max-age=0" },
   });
 }

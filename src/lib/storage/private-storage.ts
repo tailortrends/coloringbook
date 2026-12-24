@@ -1,7 +1,14 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { getEnv, isS3StorageConfigured } from "@/lib/env";
+import { del, get as blobGet, head as blobHead, issueSignedToken, presignUrl, put as blobPut } from "@vercel/blob";
+import { getEnv, isS3StorageConfigured, isVercelBlobConfigured } from "@/lib/env";
+
+export interface PrivateObjectMetadata {
+  exists: boolean;
+  sizeBytes: number | null;
+  contentType: string | null;
+}
 
 export interface PrivateStorageProvider {
   readonly name: string;
@@ -9,13 +16,22 @@ export interface PrivateStorageProvider {
   generateKey(prefix?: string, ext?: string): string;
   put(key: string, data: Buffer, contentType?: string): Promise<void>;
   getBuffer(key: string): Promise<Buffer>;
+  getStream?(key: string): Promise<ReadableStream<Uint8Array> | null>;
+  headObject(key: string): Promise<PrivateObjectMetadata>;
   exists(key: string): Promise<boolean>;
   delete(key: string): Promise<void>;
   createPresignedPutUrl?(
     key: string,
     contentType: string,
+    expiresSeconds?: number,
+    maxSizeBytes?: number
+  ): Promise<string> | string;
+  createPresignedGetUrl?(
+    key: string,
+    downloadFilename: string,
+    disposition?: "attachment" | "inline",
     expiresSeconds?: number
-  ): string;
+  ): Promise<string> | string;
 }
 
 const SAFE_KEY_PATTERN = /^[a-zA-Z0-9/_-]+\.[a-zA-Z0-9]+$/;
@@ -24,6 +40,10 @@ function assertSafeKey(key: string): void {
   if (!SAFE_KEY_PATTERN.test(key) || key.includes("..") || key.startsWith("/")) {
     throw new Error("Invalid private storage key.");
   }
+}
+
+function sanitizeHeaderFilename(filename: string): string {
+  return filename.replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 120) || "coloring-book.pdf";
 }
 
 export class LocalPrivateStorage implements PrivateStorageProvider {
@@ -76,14 +96,19 @@ export class LocalPrivateStorage implements PrivateStorageProvider {
     return fs.readFile(filePath);
   }
 
-  async exists(key: string): Promise<boolean> {
+  async headObject(key: string): Promise<PrivateObjectMetadata> {
     const filePath = this.resolveSafePath(key);
     try {
       const stat = await fs.stat(filePath);
-      return stat.isFile();
+      if (!stat.isFile()) return { exists: false, sizeBytes: null, contentType: null };
+      return { exists: true, sizeBytes: stat.size, contentType: "application/pdf" };
     } catch {
-      return false;
+      return { exists: false, sizeBytes: null, contentType: null };
     }
+  }
+
+  async exists(key: string): Promise<boolean> {
+    return (await this.headObject(key)).exists;
   }
 
   async delete(key: string): Promise<void> {
@@ -95,6 +120,154 @@ export class LocalPrivateStorage implements PrivateStorageProvider {
         throw err;
       }
     }
+  }
+}
+
+/**
+ * Vercel Blob private storage adapter.
+ * Uses private access mode (`access: "private"`) so objects are NEVER publicly readable.
+ * Supports client direct uploads (bypassing Vercel's 4.5 MB request body limit) and
+ * short-lived presigned GET URLs for serving 35+ MB PDFs directly.
+ */
+export class VercelBlobPrivateStorage implements PrivateStorageProvider {
+  public readonly name = "vercel_blob";
+  public readonly isPersistent = true;
+  private readonly token: string;
+
+  constructor(token?: string) {
+    const env = getEnv();
+    this.token = (token || env.BLOB_READ_WRITE_TOKEN).trim();
+    if (!this.token) {
+      throw new Error("BLOB_READ_WRITE_TOKEN is required for Vercel Private Blob storage.");
+    }
+  }
+
+  generateKey(prefix = "products", ext = "pdf"): string {
+    const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40) || "products";
+    const safeExt = ext.replace(/[^a-zA-Z0-9]/g, "").toLowerCase().slice(0, 10) || "pdf";
+    return `${safePrefix}/${crypto.randomUUID()}.${safeExt}`;
+  }
+
+  async put(key: string, data: Buffer, contentType = "application/pdf"): Promise<void> {
+    assertSafeKey(key);
+    await blobPut(key, data, {
+      access: "private",
+      contentType,
+      addRandomSuffix: false,
+      allowOverwrite: false,
+      token: this.token,
+    });
+  }
+
+  async getBuffer(key: string): Promise<Buffer> {
+    assertSafeKey(key);
+    const res = await blobGet(key, {
+      access: "private",
+      token: this.token,
+      useCache: false,
+    });
+    if (!res || res.statusCode !== 200 || !res.stream) {
+      throw new Error("Private blob object could not be read.");
+    }
+    const reader = res.stream.getReader();
+    const chunks: Uint8Array[] = [];
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) chunks.push(value);
+    }
+    return Buffer.concat(chunks.map((c) => Buffer.from(c)));
+  }
+
+  async getStream(key: string): Promise<ReadableStream<Uint8Array> | null> {
+    assertSafeKey(key);
+    const res = await blobGet(key, {
+      access: "private",
+      token: this.token,
+      useCache: false,
+    });
+    if (!res || res.statusCode !== 200 || !res.stream) {
+      return null;
+    }
+    return res.stream;
+  }
+
+  async headObject(key: string): Promise<PrivateObjectMetadata> {
+    assertSafeKey(key);
+    try {
+      const meta = await blobHead(key, { token: this.token });
+      return {
+        exists: true,
+        sizeBytes: typeof meta.size === "number" ? meta.size : null,
+        contentType: meta.contentType || null,
+      };
+    } catch {
+      return { exists: false, sizeBytes: null, contentType: null };
+    }
+  }
+
+  async exists(key: string): Promise<boolean> {
+    return (await this.headObject(key)).exists;
+  }
+
+  async delete(key: string): Promise<void> {
+    assertSafeKey(key);
+    try {
+      await del(key, { token: this.token });
+    } catch {
+      // Ignore already-deleted blob
+    }
+  }
+
+  async createPresignedPutUrl(
+    key: string,
+    contentType: string,
+    expiresSeconds = 600,
+    maxSizeBytes?: number
+  ): Promise<string> {
+    assertSafeKey(key);
+    const validUntil = Date.now() + Math.min(Math.max(expiresSeconds, 60), 3600) * 1000;
+    const issued = await issueSignedToken({
+      token: this.token,
+      pathname: key,
+      operations: ["put"],
+      validUntil,
+      allowedContentTypes: [contentType],
+      ...(maxSizeBytes ? { maximumSizeInBytes: maxSizeBytes } : {}),
+    });
+    const { presignedUrl } = await presignUrl(issued, {
+      access: "private",
+      operation: "put",
+      pathname: key,
+      validUntil,
+      addRandomSuffix: false,
+      allowOverwrite: false,
+    });
+    return presignedUrl;
+  }
+
+  async createPresignedGetUrl(
+    key: string,
+    _downloadFilename: string,
+    _disposition: "attachment" | "inline" = "attachment",
+    expiresSeconds = 120
+  ): Promise<string> {
+    assertSafeKey(key);
+    const validUntil = Date.now() + Math.min(Math.max(expiresSeconds, 60), 900) * 1000;
+    const issued = await issueSignedToken({
+      token: this.token,
+      pathname: key,
+      operations: ["get"],
+      validUntil,
+    });
+    const { presignedUrl } = await presignUrl(issued, {
+      access: "private",
+      operation: "get",
+      pathname: key,
+      validUntil,
+      useCache: false,
+    });
+    return presignedUrl;
   }
 }
 
@@ -120,7 +293,7 @@ function encodeS3Path(key: string): string {
 
 /**
  * S3 / Cloudflare R2 compatible private object storage adapter using native AWS SigV4.
- * Supports direct browser presigned PUT uploads to bypass Vercel's 4.5 MB payload limit.
+ * Supports direct browser presigned PUT uploads and short-lived presigned GET downloads.
  */
 export class S3PrivateStorage implements PrivateStorageProvider {
   public readonly name = "s3";
@@ -254,6 +427,53 @@ export class S3PrivateStorage implements PrivateStorageProvider {
     return `${this.endpointUrl.origin}${canonicalUri}?${sortedQuery}&X-Amz-Signature=${signature}`;
   }
 
+  createPresignedGetUrl(
+    key: string,
+    downloadFilename: string,
+    disposition: "attachment" | "inline" = "attachment",
+    expiresSeconds = 120
+  ): string {
+    const { amzDate, dateStamp } = formatAmzDate(new Date());
+    const canonicalUri = this.buildObjectPath(key);
+    const host = this.endpointUrl.host;
+    const scope = `${dateStamp}/${this.region}/s3/aws4_request`;
+    const safeName = sanitizeHeaderFilename(downloadFilename);
+    const query = new URLSearchParams({
+      "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+      "X-Amz-Credential": `${this.accessKeyId}/${scope}`,
+      "X-Amz-Date": amzDate,
+      "X-Amz-Expires": String(Math.min(Math.max(expiresSeconds, 60), 900)),
+      "X-Amz-SignedHeaders": "host",
+      "response-content-disposition": `${disposition}; filename="${safeName}"`,
+      "response-content-type": "application/pdf",
+    });
+    const sortedQuery = Array.from(query.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+      .join("&");
+    const canonicalHeaders = `host:${host}\n`;
+    const canonicalRequest = [
+      "GET",
+      canonicalUri,
+      sortedQuery,
+      canonicalHeaders,
+      "host",
+      "UNSIGNED-PAYLOAD",
+    ].join("\n");
+    const stringToSign = [
+      "AWS4-HMAC-SHA256",
+      amzDate,
+      scope,
+      sha256(canonicalRequest),
+    ].join("\n");
+    const signature = crypto
+      .createHmac("sha256", this.getSigningKey(dateStamp))
+      .update(stringToSign, "utf8")
+      .digest("hex");
+
+    return `${this.endpointUrl.origin}${canonicalUri}?${sortedQuery}&X-Amz-Signature=${signature}`;
+  }
+
   async put(key: string, data: Buffer, contentType = "application/pdf"): Promise<void> {
     const signed = this.signHeaders("PUT", key, sha256(data), {
       "content-type": contentType,
@@ -277,10 +497,22 @@ export class S3PrivateStorage implements PrivateStorageProvider {
     return Buffer.from(await res.arrayBuffer());
   }
 
-  async exists(key: string): Promise<boolean> {
+  async headObject(key: string): Promise<PrivateObjectMetadata> {
     const signed = this.signHeaders("HEAD", key, sha256(""));
     const res = await fetch(signed.url, { method: "HEAD", headers: signed.headers });
-    return res.ok;
+    if (!res.ok) {
+      return { exists: false, sizeBytes: null, contentType: null };
+    }
+    const lenRaw = res.headers.get("content-length");
+    return {
+      exists: true,
+      sizeBytes: lenRaw ? Number(lenRaw) : null,
+      contentType: res.headers.get("content-type"),
+    };
+  }
+
+  async exists(key: string): Promise<boolean> {
+    return (await this.headObject(key)).exists;
   }
 
   async delete(key: string): Promise<void> {
@@ -295,6 +527,9 @@ export class S3PrivateStorage implements PrivateStorageProvider {
 export function getPrivateStorage(overrideDir?: string): PrivateStorageProvider {
   if (overrideDir) return new LocalPrivateStorage(overrideDir);
   const env = getEnv();
+  if (isVercelBlobConfigured(env)) {
+    return new VercelBlobPrivateStorage();
+  }
   if (isS3StorageConfigured(env)) {
     return new S3PrivateStorage();
   }

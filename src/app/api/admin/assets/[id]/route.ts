@@ -20,12 +20,12 @@ export async function DELETE(
   if (auth instanceof NextResponse) return auth;
 
   const { id } = await context.params;
-  const asset = getDigitalAssetById(id);
+  const asset = await getDigitalAssetById(id);
   if (!asset) {
     return NextResponse.json({ error: "Digital asset not found." }, { status: 404 });
   }
 
-  const product = getProductById(asset.productId);
+  const product = await getProductById(asset.productId);
   if (product?.digitalAssetId === asset.id) {
     return NextResponse.json(
       { error: "Cannot delete the currently active digital asset. Activate another version first." },
@@ -33,7 +33,7 @@ export async function DELETE(
     );
   }
 
-  const refs = countEntitlementsReferencingAsset(asset.id);
+  const refs = await countEntitlementsReferencingAsset(asset.id);
   if (refs > 0) {
     return NextResponse.json(
       { error: `Cannot delete asset referenced by ${refs} existing customer entitlement(s).` },
@@ -43,9 +43,9 @@ export async function DELETE(
 
   const storage = getPrivateStorage();
   await storage.delete(asset.privateStorageKey);
-  deleteDigitalAssetRecord(asset.id);
+  await deleteDigitalAssetRecord(asset.id);
 
-  recordAdminAuditLog({
+  await recordAdminAuditLog({
     actorEmail: auth.email,
     action: "asset.delete",
     targetType: "digital_asset",

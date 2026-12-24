@@ -13,12 +13,12 @@ export async function GET(
   context: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await context.params;
-  const product = getProductBySlug(slug);
+  const product = await getProductBySlug(slug);
   if (!product || product.status !== "active") {
     return NextResponse.json({ error: "Product not found." }, { status: 404 });
   }
 
-  const activeAsset = getActiveDigitalAssetForProduct(product.id);
+  const activeAsset = await getActiveDigitalAssetForProduct(product.id);
   return NextResponse.json({
     product: {
       id: product.id,

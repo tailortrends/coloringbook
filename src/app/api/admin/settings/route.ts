@@ -22,7 +22,7 @@ const settingsSchema = z.object({
 export async function GET() {
   const auth = await requireAdmin();
   if (auth instanceof NextResponse) return auth;
-  return NextResponse.json({ settings: getStoreSettings() });
+  return NextResponse.json({ settings: await getStoreSettings() });
 }
 
 export async function PATCH(request: Request) {
@@ -44,6 +44,6 @@ export async function PATCH(request: Request) {
     );
   }
 
-  const settings = updateStoreSettings(parsed.data);
+  const settings = await updateStoreSettings(parsed.data);
   return NextResponse.json({ settings });
 }

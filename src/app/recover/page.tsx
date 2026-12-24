@@ -9,8 +9,10 @@ export const metadata: Metadata = {
   description: "Request a fresh secure download link for your TailorMade Coloring Book purchase.",
 };
 
-export default function RecoverPage() {
-  const settings = getStoreSettings();
+export const dynamic = "force-dynamic";
+
+export default async function RecoverPage() {
+  const settings = await getStoreSettings();
   return (
     <>
       <SiteHeader announcement={settings.announcementBanner} />

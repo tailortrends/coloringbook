@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   const environment: EnvironmentMode | undefined =
     envParam === "test" || envParam === "live" ? envParam : undefined;
 
-  const customers = listCustomers({
+  const customers = await listCustomers({
     search: url.searchParams.get("search") || undefined,
     environment,
   });

@@ -72,6 +72,23 @@ export interface PublicAssetSummary {
   status: "ready" | "archived" | "failed";
 }
 
+export interface UploadIntentRecord {
+  id: string;
+  productId: string;
+  storageProvider: string;
+  storageKey: string;
+  originalFilename: string;
+  expectedSizeBytes: number;
+  status: "pending" | "completed" | "failed" | "expired";
+  createdByEmail: string;
+  diagnosticId: string;
+  failureReason: string | null;
+  assetId: string | null;
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface OrderRecord {
   id: string;
   orderNumber: string;

@@ -16,7 +16,7 @@ export async function generateMetadata(context: {
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await context.params;
-  const product = getProductBySlug(slug);
+  const product = await getProductBySlug(slug);
   if (!product) return { title: "Product Not Found" };
   return {
     title: `${product.title} (${formatUsd(product.priceCents)})`,
@@ -29,12 +29,12 @@ export default async function ProductPage(context: {
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await context.params;
-  const product = getProductBySlug(slug);
+  const product = await getProductBySlug(slug);
   if (!product) notFound();
 
-  const settings = getStoreSettings();
+  const settings = await getStoreSettings();
   const env = getEnv();
-  const asset = toPublicAssetSummary(getActiveDigitalAssetForProduct(product.id));
+  const asset = toPublicAssetSummary(await getActiveDigitalAssetForProduct(product.id));
 
   return (
     <StorefrontView

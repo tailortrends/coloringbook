@@ -32,7 +32,7 @@ export async function GET(request: Request) {
     );
   }
 
-  let order = getOrderBySessionId(sessionId);
+  let order = await getOrderBySessionId(sessionId);
   if (!order) {
     return NextResponse.json(
       {
@@ -63,7 +63,7 @@ export async function GET(request: Request) {
       if (reconciled.order) {
         order = reconciled.order;
       } else {
-        order = getOrderById(order.id) || order;
+        order = (await getOrderById(order.id)) || order;
       }
     } catch (err: unknown) {
       console.warn(
@@ -76,8 +76,8 @@ export async function GET(request: Request) {
   }
 
   const env = getEnv();
-  const product = getProductById(order.productId);
-  const settings = getStoreSettings();
+  const product = await getProductById(order.productId);
+  const settings = await getStoreSettings();
   const productTitle = product?.title || "Space Explorers: The Great Cosmic Adventure";
 
   if (order.paymentStatus === "pending") {
@@ -144,15 +144,15 @@ export async function GET(request: Request) {
 
   // Order is PAID — issue a short-lived browser access token WITHOUT revoking the
   // customer's long-lived email entitlement, while enforcing the order-level download cap.
-  const emails = listEmailDeliveriesForOrder(order.id);
+  const emails = await listEmailDeliveriesForOrder(order.id);
   const confirmationEmail = emails.find((e) => e.emailType === "purchase_confirmation");
-  const asset = getActiveDigitalAssetForProduct(order.productId);
-  const allowedDownloads = countAllowedDownloadsForOrder(order.id);
+  const asset = await getActiveDigitalAssetForProduct(order.productId);
+  const allowedDownloads = await countAllowedDownloadsForOrder(order.id);
   const downloadsRemaining = Math.max(0, settings.maxDownloads - allowedDownloads);
 
   let downloadPageUrl: string | null = null;
   if (asset && asset.status === "ready" && downloadsRemaining > 0) {
-    const browserAccess = issueEntitlementForOrder({
+    const browserAccess = await issueEntitlementForOrder({
       orderId: order.id,
       digitalAssetId: asset.id,
       revokeExisting: false,
