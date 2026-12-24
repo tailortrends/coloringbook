@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { hashIp } from "@/lib/crypto";
 import { getEnv } from "@/lib/env";
 import {
   countAllowedDownloadsForOrder,
@@ -7,9 +8,10 @@ import {
   getOrderBySessionId,
   getProductById,
   getStoreSettings,
-  issueEntitlementForOrder,
+  issueBrowserEntitlementBounded,
   listEmailDeliveriesForOrder,
 } from "@/lib/db/repository";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { reconcilePendingOrderFromStripe } from "@/lib/stripe/reconcile";
 import { formatUsd } from "@/lib/money";
 
@@ -22,6 +24,15 @@ const NO_STORE_HEADERS = {
 };
 
 export async function GET(request: Request) {
+  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+  const rl = await checkRateLimit(`checkout_status:${hashIp(ip) || "local"}`, 60, 60_000);
+  if (!rl.allowed) {
+    return NextResponse.json(
+      { status: "rate_limited", message: "Too many status checks. Please wait a moment." },
+      { status: 429, headers: { ...NO_STORE_HEADERS, "Retry-After": String(rl.retryAfterSeconds) } }
+    );
+  }
+
   const url = new URL(request.url);
   const sessionId = (url.searchParams.get("session_id") || "").trim();
 
@@ -43,8 +54,6 @@ export async function GET(request: Request) {
     );
   }
 
-  // Authoritative server-side reconciliation against Stripe when order is still pending
-  // (e.g., delayed webhook or local dev without active webhook forwarding)
   let reconcileNote: string | null = null;
   if (order.paymentStatus === "pending") {
     try {
@@ -142,8 +151,8 @@ export async function GET(request: Request) {
     );
   }
 
-  // Order is PAID — issue a short-lived browser access token WITHOUT revoking the
-  // customer's long-lived email entitlement, while enforcing the order-level download cap.
+  // F-07: Order is PAID — issue bounded browser access ONLY within 24h of paid_at
+  // and capped at 5 browser tokens per order (never touching email/recovery links).
   const emails = await listEmailDeliveriesForOrder(order.id);
   const confirmationEmail = emails.find((e) => e.emailType === "purchase_confirmation");
   const asset = await getActiveDigitalAssetForProduct(order.productId);
@@ -151,14 +160,23 @@ export async function GET(request: Request) {
   const downloadsRemaining = Math.max(0, settings.maxDownloads - allowedDownloads);
 
   let downloadPageUrl: string | null = null;
+  let accessNote: string | null = null;
   if (asset && asset.status === "ready" && downloadsRemaining > 0) {
-    const browserAccess = await issueEntitlementForOrder({
-      orderId: order.id,
+    const browserAccess = await issueBrowserEntitlementBounded({
+      order,
       digitalAssetId: asset.id,
-      revokeExisting: false,
+      maxAgeHours: 24,
+      maxBrowserTokens: 5,
       expiryMinutes: 120,
     });
-    downloadPageUrl = `/download/${browserAccess.rawToken}`;
+    if (browserAccess.ok) {
+      downloadPageUrl = `/download/${browserAccess.rawToken}`;
+    } else {
+      accessNote =
+        browserAccess.reason === "window_expired"
+          ? "Direct browser access from this checkout link has expired. Use the download link in your email or visit Download Recovery."
+          : "This checkout page has reached its temporary link limit. Use the link in your email or visit Download Recovery.";
+    }
   }
 
   return NextResponse.json(
@@ -170,6 +188,7 @@ export async function GET(request: Request) {
       environment: order.environment,
       paidAt: order.paidAt,
       downloadPageUrl,
+      accessNote,
       downloadsRemaining,
       maxDownloads: settings.maxDownloads,
       emailProvider: env.EMAIL_PROVIDER,

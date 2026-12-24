@@ -79,7 +79,7 @@ export interface UploadIntentRecord {
   storageKey: string;
   originalFilename: string;
   expectedSizeBytes: number;
-  status: "pending" | "completed" | "failed" | "expired";
+  status: "pending" | "processing" | "completed" | "failed" | "expired";
   createdByEmail: string;
   diagnosticId: string;
   failureReason: string | null;
@@ -115,6 +115,7 @@ export interface DownloadEntitlementRecord {
   orderId: string;
   digitalAssetId: string;
   status: "active" | "revoked" | "expired";
+  source?: "email" | "browser" | "recovery" | "admin";
   accessTokenHash: string;
   expiresAt: string;
   maximumDownloads: number;
@@ -138,7 +139,8 @@ export interface WebhookEventRecord {
   eventId: string;
   provider: "stripe";
   eventType: string;
-  processingStatus: "processed" | "ignored" | "failed";
+  processingStatus: "processing" | "processed" | "ignored" | "failed";
+  attemptCount?: number;
   processedAt: string;
   failureReason: string | null;
 }

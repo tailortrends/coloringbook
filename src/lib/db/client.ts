@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Pool, type PoolClient } from "pg";
@@ -20,6 +21,8 @@ export interface DbClient {
   execute(sql: string, params?: DbParam[]): Promise<{ rowCount: number }>;
   transaction<T>(fn: (tx: DbClient) => Promise<T>): Promise<T>;
 }
+
+const MIGRATION_ADVISORY_LOCK_ID = 78421901;
 
 /**
  * Deterministically converts SQLite-style `?` parameter placeholders to PostgreSQL `$1, $2, ...`
@@ -62,25 +65,88 @@ function normalizeParams(params?: DbParam[]): Array<string | number | null> {
   });
 }
 
+function loadMigrationFiles(): Array<{ version: string; sql: string; checksum: string }> {
+  const dir = path.resolve(process.cwd(), "migrations");
+  const files = fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith(".sql"))
+    .sort((a, b) => a.localeCompare(b));
+
+  return files.map((file) => {
+    const sql = fs.readFileSync(path.join(dir, file), "utf8");
+    const checksum = crypto.createHash("sha256").update(sql, "utf8").digest("hex");
+    return {
+      version: file.replace(/\.sql$/, ""),
+      sql,
+      checksum,
+    };
+  });
+}
+
 let cachedPool: Pool | null = null;
 let cachedPoolUrl: string | null = null;
 let migrationPromise: Promise<void> | null = null;
 
-async function runPostgresMigrations(pool: Pool): Promise<void> {
-  const migrationPath = path.resolve(process.cwd(), "migrations/001_initial_postgres.sql");
-  const sql = fs.readFileSync(migrationPath, "utf8");
+async function runPostgresMigrations(pool: Pool, forceCheck = false): Promise<void> {
+  const migrations = loadMigrationFiles();
+
+  // Fast-path check avoids acquiring DDL advisory locks on warm serverless cold starts
+  if (!forceCheck) {
+    try {
+      const existing = await pool.query<{ version: string; checksum: string | null }>(
+        "SELECT version, checksum FROM schema_migrations"
+      );
+      const applied = new Map(existing.rows.map((r) => [String(r.version), r.checksum]));
+      const allApplied = migrations.every((m) => applied.has(m.version));
+      if (allApplied) {
+        return;
+      }
+    } catch {
+      // Table may not exist yet — proceed into locked migration path
+    }
+  }
+
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    await client.query(sql);
+    // Serialize concurrent cold-start / deploy migrations cleanly
+    await client.query("SELECT pg_advisory_xact_lock($1)", [MIGRATION_ADVISORY_LOCK_ID]);
 
-    const now = new Date().toISOString();
-    await client.query(
-      `INSERT INTO schema_migrations (version, applied_at)
-       VALUES ('001_initial_postgres', $1)
-       ON CONFLICT (version) DO NOTHING`,
-      [now]
+    // Ensure schema_migrations exists before reading applied versions
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version TEXT PRIMARY KEY,
+        applied_at TEXT NOT NULL
+      )
+    `);
+    await client.query(`ALTER TABLE schema_migrations ADD COLUMN IF NOT EXISTS checksum TEXT`);
+
+    const existingRes = await client.query<{ version: string; checksum: string | null }>(
+      "SELECT version, checksum FROM schema_migrations"
     );
+    const existingMap = new Map(existingRes.rows.map((r) => [String(r.version), r.checksum]));
+    const now = new Date().toISOString();
+
+    for (const mig of migrations) {
+      if (existingMap.has(mig.version)) {
+        const storedChecksum = existingMap.get(mig.version);
+        if (!storedChecksum) {
+          await client.query(
+            "UPDATE schema_migrations SET checksum = $1 WHERE version = $2",
+            [mig.checksum, mig.version]
+          );
+        }
+        continue;
+      }
+
+      await client.query(mig.sql);
+      await client.query(
+        `INSERT INTO schema_migrations (version, applied_at, checksum)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (version) DO UPDATE SET checksum = EXCLUDED.checksum`,
+        [mig.version, now, mig.checksum]
+      );
+    }
 
     await client.query(
       `INSERT INTO store_settings (
@@ -181,7 +247,7 @@ export async function ensurePostgresPool(connectionString?: string): Promise<Poo
   }
 
   if (!migrationPromise) {
-    migrationPromise = runPostgresMigrations(cachedPool).catch((err) => {
+    migrationPromise = runPostgresMigrations(cachedPool, false).catch((err) => {
       migrationPromise = null;
       throw err;
     });
@@ -226,7 +292,6 @@ class PostgresClientWrapper implements DbClient {
         client.release();
       }
     }
-    // Already inside a transaction client
     return fn(this);
   }
 }
@@ -277,7 +342,6 @@ class SqliteClientWrapper implements DbClient {
   }
 }
 
-let inTransactionGuard = false;
 export async function getDbClient(overrideSqlitePath?: string): Promise<DbClient> {
   if (overrideSqlitePath) {
     return new SqliteClientWrapper(overrideSqlitePath);
@@ -290,7 +354,6 @@ export async function getDbClient(overrideSqlitePath?: string): Promise<DbClient
   if (env.APP_ENV === "production") {
     throw new Error("PostgreSQL DATABASE_URL is required in production.");
   }
-  void inTransactionGuard;
   return new SqliteClientWrapper();
 }
 
@@ -317,17 +380,22 @@ export async function pingDatabase(): Promise<{
 export async function runMigrationsExplicitly(): Promise<{
   dialect: "postgres" | "sqlite";
   tables: string[];
+  migrations?: Array<{ version: string; checksum: string | null }>;
 }> {
   const env = getEnv();
   if (isPostgresConfigured(env)) {
     const pool = await ensurePostgresPool(env.DATABASE_URL);
-    await runPostgresMigrations(pool);
+    await runPostgresMigrations(pool, true);
     const res = await pool.query(
       "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name"
+    );
+    const migRes = await pool.query<{ version: string; checksum: string | null }>(
+      "SELECT version, checksum FROM schema_migrations ORDER BY version ASC"
     );
     return {
       dialect: "postgres",
       tables: res.rows.map((r) => String(r.table_name)),
+      migrations: migRes.rows,
     };
   }
   const sqlite = getDb();

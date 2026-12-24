@@ -1,18 +1,18 @@
 import type Stripe from "stripe";
 import {
+  claimWebhookEvent,
+  finalizeWebhookEvent,
   getOrderById,
   getOrderByPaymentIntentId,
   getOrderBySessionId,
   getStoreSettings,
-  getWebhookEvent,
-  recordWebhookEvent,
   revokeEntitlementsForOrder,
   updateOrderStatus,
 } from "@/lib/db/repository";
 import { reconcileCheckoutSessionObject } from "@/lib/stripe/reconcile";
 
 export interface WebhookProcessResult {
-  status: "processed" | "duplicate" | "ignored" | "failed";
+  status: "processed" | "duplicate" | "in_progress" | "ignored" | "failed";
   eventType: string;
   eventId: string;
   message: string;
@@ -24,15 +24,31 @@ function getPaymentIntentId(value: string | Stripe.PaymentIntent | null | undefi
 }
 
 export async function processStripeWebhookEvent(
-  event: Stripe.Event
+  event: Stripe.Event,
+  options?: { staleLeaseMs?: number }
 ): Promise<WebhookProcessResult> {
-  const already = await getWebhookEvent(event.id);
-  if (already) {
+  // Atomic claim (F-02): allows retry after 'failed' or stale 'processing' lease,
+  // while deduplicating 'processed'/'ignored' and flagging concurrent 'in_progress' claims.
+  const claim = await claimWebhookEvent({
+    eventId: event.id,
+    eventType: event.type,
+    staleLeaseMs: options?.staleLeaseMs,
+  });
+
+  if (claim === "duplicate") {
     return {
       status: "duplicate",
       eventType: event.type,
       eventId: event.id,
       message: "Webhook event already processed.",
+    };
+  }
+  if (claim === "in_progress") {
+    return {
+      status: "in_progress",
+      eventType: event.type,
+      eventId: event.id,
+      message: "Webhook event is currently being processed by another worker.",
     };
   }
 
@@ -47,9 +63,8 @@ export async function processStripeWebhookEvent(
         const result = await reconcileCheckoutSessionObject(session, "webhook");
 
         if (result.outcome === "mismatch" || result.outcome === "missing_asset") {
-          await recordWebhookEvent({
+          await finalizeWebhookEvent({
             eventId: event.id,
-            eventType: event.type,
             processingStatus: "failed",
             failureReason: result.message,
           });
@@ -62,9 +77,8 @@ export async function processStripeWebhookEvent(
         }
 
         if (result.outcome === "not_found" || result.outcome === "still_pending") {
-          await recordWebhookEvent({
+          await finalizeWebhookEvent({
             eventId: event.id,
-            eventType: event.type,
             processingStatus: "ignored",
             failureReason: result.message,
           });
@@ -76,9 +90,8 @@ export async function processStripeWebhookEvent(
           };
         }
 
-        await recordWebhookEvent({
+        await finalizeWebhookEvent({
           eventId: event.id,
-          eventType: event.type,
           processingStatus: "processed",
         });
         return {
@@ -98,9 +111,8 @@ export async function processStripeWebhookEvent(
         if (order && order.paymentStatus === "pending") {
           await updateOrderStatus(order.id, { paymentStatus: "payment_failed" });
         }
-        await recordWebhookEvent({
+        await finalizeWebhookEvent({
           eventId: event.id,
-          eventType: event.type,
           processingStatus: "processed",
         });
         return {
@@ -117,9 +129,8 @@ export async function processStripeWebhookEvent(
         if (order && order.paymentStatus === "pending") {
           await updateOrderStatus(order.id, { paymentStatus: "payment_failed" });
         }
-        await recordWebhookEvent({
+        await finalizeWebhookEvent({
           eventId: event.id,
-          eventType: event.type,
           processingStatus: "processed",
         });
         return {
@@ -144,9 +155,8 @@ export async function processStripeWebhookEvent(
             await revokeEntitlementsForOrder(order.id);
           }
         }
-        await recordWebhookEvent({
+        await finalizeWebhookEvent({
           eventId: event.id,
-          eventType: event.type,
           processingStatus: "processed",
         });
         return {
@@ -162,11 +172,17 @@ export async function processStripeWebhookEvent(
         const piId = getPaymentIntentId(dispute.payment_intent);
         const order = piId ? await getOrderByPaymentIntentId(piId) : null;
         if (order) {
-          await updateOrderStatus(order.id, { paymentStatus: "disputed" });
+          // Policy: mirror refundRevokesAccess setting during active disputes
+          await updateOrderStatus(order.id, {
+            paymentStatus: "disputed",
+            fulfillmentStatus: settings.refundRevokesAccess ? "revoked" : order.fulfillmentStatus,
+          });
+          if (settings.refundRevokesAccess) {
+            await revokeEntitlementsForOrder(order.id);
+          }
         }
-        await recordWebhookEvent({
+        await finalizeWebhookEvent({
           eventId: event.id,
-          eventType: event.type,
           processingStatus: "processed",
         });
         return {
@@ -178,9 +194,8 @@ export async function processStripeWebhookEvent(
       }
 
       default: {
-        await recordWebhookEvent({
+        await finalizeWebhookEvent({
           eventId: event.id,
-          eventType: event.type,
           processingStatus: "ignored",
         });
         return {
@@ -193,9 +208,8 @@ export async function processStripeWebhookEvent(
     }
   } catch (err: unknown) {
     const reason = err instanceof Error ? err.message.slice(0, 200) : "Unexpected webhook error";
-    await recordWebhookEvent({
+    await finalizeWebhookEvent({
       eventId: event.id,
-      eventType: event.type,
       processingStatus: "failed",
       failureReason: reason,
     });

@@ -19,8 +19,8 @@ const settingsSchema = z.object({
   announcementBanner: z.string().max(240).optional(),
 });
 
-export async function GET() {
-  const auth = await requireAdmin();
+export async function GET(request: Request) {
+  const auth = await requireAdmin(request);
   if (auth instanceof NextResponse) return auth;
   return NextResponse.json({ settings: await getStoreSettings() });
 }

@@ -470,10 +470,99 @@ export async function getUploadIntentById(id: string): Promise<UploadIntentRecor
 
 export async function markUploadIntentFailed(id: string, reason: string): Promise<void> {
   const c = await db();
-  await c.execute(
-    "UPDATE upload_intents SET status = 'failed', failure_reason = ?, updated_at = ? WHERE id = ?",
+  const res = await c.execute(
+    "UPDATE upload_intents SET status = 'failed', failure_reason = ?, updated_at = ? WHERE id = ? AND status != 'completed'",
     [reason.slice(0, 300), new Date().toISOString(), id]
   );
+  void res;
+}
+
+export async function getDigitalAssetByStorageKey(
+  storageKey: string,
+  client?: DbClient
+): Promise<DigitalAssetRecord | null> {
+  const c = await db(client);
+  const row = await c.queryOne<Record<string, unknown>>(
+    "SELECT * FROM digital_assets WHERE private_storage_key = ?",
+    [storageKey]
+  );
+  return row ? mapAsset(row) : null;
+}
+
+export type ClaimUploadIntentResult =
+  | { outcome: "claimed"; intent: UploadIntentRecord }
+  | { outcome: "already_completed"; intent: UploadIntentRecord; asset: DigitalAssetRecord | null }
+  | { outcome: "in_progress"; intent: UploadIntentRecord }
+  | { outcome: "expired"; intent: UploadIntentRecord }
+  | { outcome: "not_found" }
+  | { outcome: "forbidden"; reason: string };
+
+/**
+ * Atomically claims an upload intent for processing (`pending` -> `processing`),
+ * preventing concurrent completion races while allowing stale-lease recovery (5 min)
+ * and idempotent replay after a lost client response on completed intents.
+ */
+export async function claimUploadIntentForProcessing(input: {
+  intentId: string;
+  productId: string;
+  actorEmail: string;
+  storageKey: string;
+  staleLeaseMs?: number;
+}): Promise<ClaimUploadIntentResult> {
+  const c = await db();
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const staleIso = new Date(now - (input.staleLeaseMs ?? 5 * 60_000)).toISOString();
+
+  return c.transaction(async (tx) => {
+    const lockClause = tx.dialect === "postgres" ? " FOR UPDATE" : "";
+    const row = await tx.queryOne<Record<string, unknown>>(
+      `SELECT * FROM upload_intents WHERE id = ?${lockClause}`,
+      [input.intentId]
+    );
+    if (!row) return { outcome: "not_found" as const };
+    const intent = mapUploadIntent(row);
+
+    if (intent.productId !== input.productId) {
+      return { outcome: "forbidden" as const, reason: "Upload intent belongs to a different product." };
+    }
+    if (intent.createdByEmail.toLowerCase() !== input.actorEmail.toLowerCase()) {
+      return { outcome: "forbidden" as const, reason: "Upload intent belongs to a different administrator." };
+    }
+    if (intent.storageKey !== input.storageKey) {
+      return { outcome: "forbidden" as const, reason: "Storage key does not match the issued upload intent." };
+    }
+    if (intent.status === "completed") {
+      const asset = intent.assetId ? await getDigitalAssetById(intent.assetId, tx) : null;
+      return { outcome: "already_completed" as const, intent, asset };
+    }
+    if (intent.status === "expired" || new Date(intent.expiresAt).getTime() <= now) {
+      await tx.execute(
+        "UPDATE upload_intents SET status = 'expired', updated_at = ? WHERE id = ? AND status != 'completed'",
+        [nowIso, intent.id]
+      );
+      return { outcome: "expired" as const, intent };
+    }
+    if (intent.status === "failed") {
+      return { outcome: "forbidden" as const, reason: "Upload intent already failed. Please start a new upload." };
+    }
+    if (intent.status === "processing") {
+      const claimedAt = row.claimed_at ? String(row.claimed_at) : intent.updatedAt;
+      if (claimedAt > staleIso) {
+        return { outcome: "in_progress" as const, intent };
+      }
+    }
+
+    await tx.execute(
+      "UPDATE upload_intents SET status = 'processing', claimed_at = ?, updated_at = ? WHERE id = ?",
+      [nowIso, nowIso, intent.id]
+    );
+    const updated = await tx.queryOne<Record<string, unknown>>(
+      "SELECT * FROM upload_intents WHERE id = ?",
+      [intent.id]
+    );
+    return { outcome: "claimed" as const, intent: mapUploadIntent(updated!) };
+  });
 }
 
 export async function cleanupExpiredUploadIntents(): Promise<UploadIntentRecord[]> {
@@ -899,6 +988,7 @@ export async function issueEntitlementForOrder(input: {
   digitalAssetId: string;
   revokeExisting?: boolean;
   expiryMinutes?: number;
+  source?: "email" | "browser" | "recovery" | "admin";
 }): Promise<{ entitlement: DownloadEntitlementRecord; rawToken: string }> {
   const c = await db();
   const settings = await getStoreSettings(c);
@@ -912,6 +1002,7 @@ export async function issueEntitlementForOrder(input: {
       : settings.downloadExpiryDays * 24 * 60 * 60 * 1000;
   const expiresAt = new Date(now.getTime() + ttlMs).toISOString();
   const id = `ent_${crypto.randomUUID()}`;
+  const source = input.source || "email";
 
   await c.transaction(async (tx) => {
     if (input.revokeExisting) {
@@ -923,13 +1014,14 @@ export async function issueEntitlementForOrder(input: {
 
     await tx.execute(
       `INSERT INTO download_entitlements (
-        id, order_id, digital_asset_id, status, access_token_hash,
+        id, order_id, digital_asset_id, status, source, access_token_hash,
         expires_at, maximum_downloads, download_count, created_at, revoked_at, last_downloaded_at
-      ) VALUES (?, ?, ?, 'active', ?, ?, ?, 0, ?, NULL, NULL)`,
+      ) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, 0, ?, NULL, NULL)`,
       [
         id,
         input.orderId,
         input.digitalAssetId,
+        source,
         tokenHash,
         expiresAt,
         settings.maxDownloads,
@@ -942,6 +1034,248 @@ export async function issueEntitlementForOrder(input: {
     entitlement: (await getEntitlementById(id, c))!,
     rawToken,
   };
+}
+
+/**
+ * Bounded browser-access entitlement issuance for /checkout/status (F-07):
+ * - Only allowed within `maxAgeHours` (default 24h) of `paid_at`.
+ * - Replaces any prior 'browser' entitlement (never touches long-lived 'email' links).
+ * - Caps total 'browser' re-issuances per order (`maxBrowserTokens`, default 5).
+ */
+export async function issueBrowserEntitlementBounded(input: {
+  order: OrderRecord;
+  digitalAssetId: string;
+  maxAgeHours?: number;
+  maxBrowserTokens?: number;
+  expiryMinutes?: number;
+}): Promise<{ ok: true; rawToken: string; entitlement: DownloadEntitlementRecord } | { ok: false; reason: "window_expired" | "cap_reached" }> {
+  const c = await db();
+  const now = Date.now();
+  const maxAgeMs = (input.maxAgeHours ?? 24) * 60 * 60 * 1000;
+  const maxBrowserTokens = input.maxBrowserTokens ?? 5;
+  const paidTime = input.order.paidAt ? new Date(input.order.paidAt).getTime() : 0;
+
+  if (!paidTime || now - paidTime > maxAgeMs) {
+    return { ok: false, reason: "window_expired" };
+  }
+
+  const settings = await getStoreSettings(c);
+  const pepper = getEnv().DOWNLOAD_TOKEN_SECRET;
+  const rawToken = generateSecureToken(32);
+  const tokenHash = hashToken(rawToken, pepper);
+  const nowIso = new Date(now).toISOString();
+  const expiresAt = new Date(now + (input.expiryMinutes ?? 120) * 60 * 1000).toISOString();
+  const id = `ent_${crypto.randomUUID()}`;
+
+  return c.transaction(async (tx) => {
+    if (tx.dialect === "postgres") {
+      await tx.queryOne("SELECT id FROM orders WHERE id = ? FOR UPDATE", [input.order.id]);
+    }
+
+    const cntRow = await tx.queryOne<{ cnt: number | string }>(
+      "SELECT COUNT(*) AS cnt FROM download_entitlements WHERE order_id = ? AND source = 'browser'",
+      [input.order.id]
+    );
+    const existingCount = Number(cntRow?.cnt ?? 0);
+    if (existingCount >= maxBrowserTokens) {
+      return { ok: false as const, reason: "cap_reached" as const };
+    }
+
+    await tx.execute(
+      "UPDATE download_entitlements SET status = 'revoked', revoked_at = ? WHERE order_id = ? AND source = 'browser' AND status = 'active'",
+      [nowIso, input.order.id]
+    );
+
+    await tx.execute(
+      `INSERT INTO download_entitlements (
+        id, order_id, digital_asset_id, status, source, access_token_hash,
+        expires_at, maximum_downloads, download_count, created_at, revoked_at, last_downloaded_at
+      ) VALUES (?, ?, ?, 'active', 'browser', ?, ?, ?, 0, ?, NULL, NULL)`,
+      [id, input.order.id, input.digitalAssetId, tokenHash, expiresAt, settings.maxDownloads, nowIso]
+    );
+
+    const ent = await getEntitlementById(id, tx);
+    return { ok: true as const, rawToken, entitlement: ent! };
+  });
+}
+
+export type AtomicDownloadReservation =
+  | {
+      ok: true;
+      entitlement: DownloadEntitlementRecord;
+      order: OrderRecord;
+      product: ProductRecord;
+      asset: DigitalAssetRecord;
+      eventId: string;
+    }
+  | {
+      ok: false;
+      reason: "invalid" | "unpaid" | "revoked" | "expired" | "limit_reached" | "missing_asset";
+      message: string;
+    };
+
+/**
+ * Atomically reserves one download slot inside a single transaction with row-level
+ * locking (`FOR UPDATE` on Postgres), closing the TOCTOU download-cap race (F-05).
+ * Counter semantics: one unit = one authorized signed-URL reservation / response.
+ */
+export async function reserveDownloadAtomically(input: {
+  rawToken: string;
+  ipHash?: string | null;
+  userAgent?: string | null;
+}): Promise<AtomicDownloadReservation> {
+  const trimmed = (input.rawToken || "").trim();
+  if (!trimmed || trimmed.length < 16) {
+    return { ok: false, reason: "invalid", message: "This download link is invalid." };
+  }
+
+  const c = await db();
+  const pepper = getEnv().DOWNLOAD_TOKEN_SECRET;
+  const tokenHash = hashToken(trimmed, pepper);
+  const nowIso = new Date().toISOString();
+
+  return c.transaction(async (tx) => {
+    const lockClause = tx.dialect === "postgres" ? " FOR UPDATE" : "";
+    const entRow = await tx.queryOne<Record<string, unknown>>(
+      `SELECT * FROM download_entitlements WHERE access_token_hash = ?${lockClause}`,
+      [tokenHash]
+    );
+    if (!entRow) {
+      return {
+        ok: false as const,
+        reason: "invalid" as const,
+        message: "This download link was not found or has been replaced.",
+      };
+    }
+
+    const entitlement = mapEntitlement(entRow);
+    const ordRow = await tx.queryOne<Record<string, unknown>>(
+      `SELECT * FROM orders WHERE id = ?${lockClause}`,
+      [entitlement.orderId]
+    );
+    if (!ordRow) {
+      return { ok: false as const, reason: "unpaid" as const, message: "Order not found." };
+    }
+    const order = mapOrder(ordRow);
+
+    const logDenied = async (outcome: DownloadEventRecord["outcome"]) => {
+      await tx.execute(
+        `INSERT INTO download_events (id, entitlement_id, order_id, outcome, ip_hash, user_agent, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          `dl_${crypto.randomUUID()}`,
+          entitlement.id,
+          order.id,
+          outcome,
+          input.ipHash ?? null,
+          input.userAgent ? input.userAgent.slice(0, 200) : null,
+          nowIso,
+        ]
+      );
+    };
+
+    if (order.paymentStatus !== "paid") {
+      await logDenied("denied_revoked");
+      return { ok: false as const, reason: "unpaid" as const, message: "Payment for this order is not active." };
+    }
+    if (entitlement.status !== "active") {
+      await logDenied("denied_revoked");
+      return {
+        ok: false as const,
+        reason: "revoked" as const,
+        message: "This download link has been revoked or replaced by a newer link.",
+      };
+    }
+    if (new Date(entitlement.expiresAt).getTime() <= Date.now()) {
+      await logDenied("denied_expired");
+      return {
+        ok: false as const,
+        reason: "expired" as const,
+        message: "This download link has expired. You can request a fresh link using your purchase email.",
+      };
+    }
+
+    const orderDlRow = await tx.queryOne<{ cnt: number | string }>(
+      "SELECT COUNT(*) AS cnt FROM download_events WHERE order_id = ? AND outcome = 'allowed'",
+      [order.id]
+    );
+    const orderAllowed = Number(orderDlRow?.cnt ?? 0);
+    if (
+      entitlement.downloadCount >= entitlement.maximumDownloads ||
+      orderAllowed >= entitlement.maximumDownloads
+    ) {
+      await logDenied("denied_limit");
+      return {
+        ok: false as const,
+        reason: "limit_reached" as const,
+        message: "This order has reached its maximum download count. Contact support if you need help.",
+      };
+    }
+
+    const product = await getProductById(order.productId, tx);
+    const settings = await getStoreSettings(tx);
+    const assetId =
+      settings.replacementAssetBehavior === "latest_version" && product?.digitalAssetId
+        ? product.digitalAssetId
+        : entitlement.digitalAssetId;
+    const asset = await getDigitalAssetById(assetId, tx);
+    if (!asset || asset.status !== "ready" || !product) {
+      await logDenied("denied_missing_asset");
+      return {
+        ok: false as const,
+        reason: "missing_asset" as const,
+        message: "The downloadable file is temporarily unavailable. Please contact support.",
+      };
+    }
+
+    const eventId = `dl_${crypto.randomUUID()}`;
+    await tx.execute(
+      "UPDATE download_entitlements SET download_count = download_count + 1, last_downloaded_at = ? WHERE id = ?",
+      [nowIso, entitlement.id]
+    );
+    await tx.execute(
+      `INSERT INTO download_events (id, entitlement_id, order_id, outcome, ip_hash, user_agent, created_at)
+       VALUES (?, ?, ?, 'allowed', ?, ?, ?)`,
+      [
+        eventId,
+        entitlement.id,
+        order.id,
+        input.ipHash ?? null,
+        input.userAgent ? input.userAgent.slice(0, 200) : null,
+        nowIso,
+      ]
+    );
+
+    return {
+      ok: true as const,
+      entitlement: {
+        ...entitlement,
+        downloadCount: entitlement.downloadCount + 1,
+        lastDownloadedAt: nowIso,
+      },
+      order,
+      product,
+      asset,
+      eventId,
+    };
+  });
+}
+
+export async function rollbackDownloadReservation(
+  entitlementId: string,
+  eventId: string
+): Promise<void> {
+  const c = await db();
+  await c.transaction(async (tx) => {
+    await tx.execute(
+      "DELETE FROM download_events WHERE id = ? AND outcome = 'allowed'",
+      [eventId]
+    );
+    await tx.execute(
+      "UPDATE download_entitlements SET download_count = CASE WHEN download_count > 0 THEN download_count - 1 ELSE 0 END WHERE id = ?",
+      [entitlementId]
+    );
+  });
 }
 
 export async function getEntitlementById(
@@ -1178,21 +1512,106 @@ export async function recordWebhookEvent(input: {
   failureReason?: string | null;
 }): Promise<boolean> {
   const c = await db();
+  const nowIso = new Date().toISOString();
   const sql =
     c.dialect === "postgres"
-      ? `INSERT INTO webhook_events (event_id, provider, event_type, processing_status, processed_at, failure_reason)
-         VALUES (?, 'stripe', ?, ?, ?, ?)
+      ? `INSERT INTO webhook_events (event_id, provider, event_type, processing_status, claimed_at, attempt_count, processed_at, failure_reason)
+         VALUES (?, 'stripe', ?, ?, ?, 1, ?, ?)
          ON CONFLICT (event_id) DO NOTHING`
-      : `INSERT OR IGNORE INTO webhook_events (event_id, provider, event_type, processing_status, processed_at, failure_reason)
-         VALUES (?, 'stripe', ?, ?, ?, ?)`;
+      : `INSERT OR IGNORE INTO webhook_events (event_id, provider, event_type, processing_status, claimed_at, attempt_count, processed_at, failure_reason)
+         VALUES (?, 'stripe', ?, ?, ?, 1, ?, ?)`;
   const res = await c.execute(sql, [
     input.eventId,
     input.eventType,
     input.processingStatus,
-    new Date().toISOString(),
+    nowIso,
+    nowIso,
     input.failureReason ?? null,
   ]);
   return res.rowCount > 0;
+}
+
+/**
+ * Atomically claims a Stripe webhook event for processing (F-02):
+ * - Inserts new event as 'processing'.
+ * - Reclaims ONLY if prior status is 'failed' OR a 'processing' lease is stale (>2 min).
+ * - Returns 'duplicate' for 'processed' / 'ignored', and 'in_progress' for active claims.
+ */
+export async function claimWebhookEvent(input: {
+  eventId: string;
+  eventType: string;
+  staleLeaseMs?: number;
+}): Promise<"claimed" | "duplicate" | "in_progress"> {
+  const c = await db();
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const staleIso = new Date(now - (input.staleLeaseMs ?? 2 * 60_000)).toISOString();
+
+  return c.transaction(async (tx) => {
+    const lockClause = tx.dialect === "postgres" ? " FOR UPDATE" : "";
+    const existing = await tx.queryOne<Record<string, unknown>>(
+      `SELECT * FROM webhook_events WHERE event_id = ?${lockClause}`,
+      [input.eventId]
+    );
+
+    if (!existing) {
+      try {
+        await tx.execute(
+          `INSERT INTO webhook_events (event_id, provider, event_type, processing_status, claimed_at, attempt_count, processed_at, failure_reason)
+           VALUES (?, 'stripe', ?, 'processing', ?, 1, ?, NULL)`,
+          [input.eventId, input.eventType, nowIso, nowIso]
+        );
+        return "claimed" as const;
+      } catch {
+        // Concurrent insert won the PK race — treat as in_progress so caller returns retryable 409
+        return "in_progress" as const;
+      }
+    }
+
+    const status = String(existing.processing_status);
+    if (status === "processed" || status === "ignored") {
+      return "duplicate" as const;
+    }
+
+    if (status === "processing") {
+      const claimedAt = existing.claimed_at ? String(existing.claimed_at) : String(existing.processed_at);
+      if (claimedAt > staleIso) {
+        return "in_progress" as const;
+      }
+    }
+
+    await tx.execute(
+      `UPDATE webhook_events
+       SET processing_status = 'processing',
+           claimed_at = ?,
+           attempt_count = attempt_count + 1,
+           failure_reason = NULL
+       WHERE event_id = ?`,
+      [nowIso, input.eventId]
+    );
+    return "claimed" as const;
+  });
+}
+
+export async function finalizeWebhookEvent(input: {
+  eventId: string;
+  processingStatus: "processed" | "ignored" | "failed";
+  failureReason?: string | null;
+}): Promise<void> {
+  const c = await db();
+  await c.execute(
+    `UPDATE webhook_events
+     SET processing_status = ?,
+         processed_at = ?,
+         failure_reason = ?
+     WHERE event_id = ?`,
+    [
+      input.processingStatus,
+      new Date().toISOString(),
+      input.failureReason ? input.failureReason.slice(0, 200) : null,
+      input.eventId,
+    ]
+  );
 }
 
 // --- Email Deliveries ---

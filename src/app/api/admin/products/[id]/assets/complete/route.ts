@@ -3,15 +3,15 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth/session";
 import {
+  claimUploadIntentForProcessing,
   createDigitalAsset,
+  getDigitalAssetByStorageKey,
   getProductById,
-  getUploadIntentById,
   markUploadIntentFailed,
   recordAdminAuditLog,
 } from "@/lib/db/repository";
 import {
   PdfValidationError,
-  sanitizeOriginalFilename,
   validatePdfBuffer,
 } from "@/lib/pdf/validate";
 import { getPrivateStorage } from "@/lib/storage/private-storage";
@@ -19,9 +19,10 @@ import { getPrivateStorage } from "@/lib/storage/private-storage";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+// F-04: intentId is MANDATORY for direct-upload completion.
 const completeSchema = z.object({
-  intentId: z.string().min(5).max(120).optional(),
-  storageKey: z.string().min(5).max(200),
+  intentId: z.string().min(5).max(120),
+  storageKey: z.string().min(5).max(260),
   originalFilename: z.string().min(1).max(200),
   isTestEdition: z.boolean().default(true),
   activateNow: z.boolean().default(false),
@@ -57,62 +58,87 @@ export async function POST(
   const parsed = completeSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "Invalid upload completion payload.", code: "INVALID_METADATA", diagnosticId: diagId },
+      {
+        error: "Invalid upload completion payload. A valid intentId is required.",
+        code: "INVALID_METADATA",
+        diagnosticId: diagId,
+      },
       { status: 400 }
     );
   }
 
-  const storage = getPrivateStorage();
+  const claim = await claimUploadIntentForProcessing({
+    intentId: parsed.data.intentId,
+    productId: product.id,
+    actorEmail: auth.email,
+    storageKey: parsed.data.storageKey,
+  });
 
-  // If intentId is provided, enforce exact intent ownership, key, expiry, and expected size
-  let verifiedStorageKey = parsed.data.storageKey;
-  let verifiedFilename = sanitizeOriginalFilename(parsed.data.originalFilename);
-  let expectedSizeBytes: number | null = null;
-
-  if (parsed.data.intentId) {
-    const intent = await getUploadIntentById(parsed.data.intentId);
-    if (!intent || intent.productId !== product.id) {
-      return NextResponse.json(
-        { error: "Upload intent not found for this product.", code: "INTENT_NOT_FOUND", diagnosticId: diagId },
-        { status: 404 }
-      );
-    }
-    if (intent.status !== "pending") {
-      return NextResponse.json(
-        { error: `Upload intent is no longer pending (status: ${intent.status}).`, code: "INTENT_CLOSED", diagnosticId: diagId },
-        { status: 409 }
-      );
-    }
-    if (new Date(intent.expiresAt).getTime() <= Date.now()) {
-      await markUploadIntentFailed(intent.id, "expired");
-      return NextResponse.json(
-        { error: "Upload intent expired. Please start the upload again.", code: "INTENT_EXPIRED", diagnosticId: diagId },
-        { status: 410 }
-      );
-    }
-    if (intent.storageKey !== parsed.data.storageKey) {
-      return NextResponse.json(
-        { error: "Storage key does not match the issued upload intent.", code: "KEY_MISMATCH", diagnosticId: diagId },
-        { status: 400 }
-      );
-    }
-    verifiedStorageKey = intent.storageKey;
-    verifiedFilename = intent.originalFilename;
-    expectedSizeBytes = intent.expectedSizeBytes;
+  if (claim.outcome === "not_found") {
+    return NextResponse.json(
+      { error: "Upload intent not found.", code: "INTENT_NOT_FOUND", diagnosticId: diagId },
+      { status: 404 }
+    );
+  }
+  if (claim.outcome === "forbidden") {
+    return NextResponse.json(
+      { error: claim.reason, code: "INTENT_FORBIDDEN", diagnosticId: diagId },
+      { status: 403 }
+    );
+  }
+  if (claim.outcome === "expired") {
+    return NextResponse.json(
+      {
+        error: "Upload intent expired. Please start the upload again.",
+        code: "INTENT_EXPIRED",
+        diagnosticId: diagId,
+      },
+      { status: 410 }
+    );
+  }
+  if (claim.outcome === "in_progress") {
+    return NextResponse.json(
+      {
+        error: "This upload is already being validated. Please wait a moment.",
+        code: "INTENT_IN_PROGRESS",
+        diagnosticId: diagId,
+      },
+      { status: 409 }
+    );
+  }
+  if (claim.outcome === "already_completed") {
+    // Idempotent replay after lost client response
+    return NextResponse.json(
+      {
+        asset: claim.asset,
+        activated: false,
+        idempotentReplay: true,
+        diagnosticId: diagId,
+      },
+      { status: 200, headers: { "Cache-Control": "private, no-store, max-age=0" } }
+    );
   }
 
-  if (!verifiedStorageKey.startsWith(`${product.slug}/`)) {
+  const { intent } = claim;
+  if (!intent.storageKey.startsWith(`${product.slug}/`)) {
+    await markUploadIntentFailed(intent.id, `${diagId}: INVALID_KEY`);
     return NextResponse.json(
       { error: "Invalid storage key prefix for this product.", code: "INVALID_KEY", diagnosticId: diagId },
       { status: 400 }
     );
   }
 
-  const headMeta = await storage.headObject(verifiedStorageKey);
-  if (!headMeta.exists) {
-    if (parsed.data.intentId) {
-      await markUploadIntentFailed(parsed.data.intentId, `${diagId}: OBJECT_MISSING`);
+  const storage = getPrivateStorage();
+  const safeDeleteIfUnregistered = async (key: string) => {
+    const registered = await getDigitalAssetByStorageKey(key).catch(() => null);
+    if (!registered) {
+      await storage.delete(key).catch(() => {});
     }
+  };
+
+  const headMeta = await storage.headObject(intent.storageKey);
+  if (!headMeta.exists) {
+    await markUploadIntentFailed(intent.id, `${diagId}: OBJECT_MISSING`);
     return NextResponse.json(
       {
         error: "The uploaded object could not be found in private storage. Please retry the upload.",
@@ -124,25 +150,23 @@ export async function POST(
   }
 
   if (
-    expectedSizeBytes !== null &&
     headMeta.sizeBytes !== null &&
-    headMeta.sizeBytes !== expectedSizeBytes
+    headMeta.sizeBytes !== intent.expectedSizeBytes
   ) {
-    await storage.delete(verifiedStorageKey).catch(() => {});
-    if (parsed.data.intentId) {
-      await markUploadIntentFailed(parsed.data.intentId, `${diagId}: SIZE_MISMATCH`);
-    }
+    await safeDeleteIfUnregistered(intent.storageKey);
+    await markUploadIntentFailed(intent.id, `${diagId}: SIZE_MISMATCH`);
     await recordAdminAuditLog({
       actorEmail: auth.email,
       action: "asset.upload_complete",
       targetType: "product",
       targetId: product.id,
       outcome: "failure",
-      detail: `${diagId}: SIZE_MISMATCH (expected ${expectedSizeBytes}, got ${headMeta.sizeBytes})`,
+      detail: `${diagId}: SIZE_MISMATCH (expected ${intent.expectedSizeBytes}, got ${headMeta.sizeBytes})`,
     });
     return NextResponse.json(
       {
-        error: "Uploaded file size did not match expected size. The incomplete object was removed and your active book was not changed.",
+        error:
+          "Uploaded file size did not match expected size. The incomplete object was removed and your active book was not changed.",
         code: "SIZE_MISMATCH",
         diagnosticId: diagId,
       },
@@ -152,11 +176,9 @@ export async function POST(
 
   let buf: Buffer;
   try {
-    buf = await storage.getBuffer(verifiedStorageKey);
+    buf = await storage.getBuffer(intent.storageKey);
   } catch {
-    if (parsed.data.intentId) {
-      await markUploadIntentFailed(parsed.data.intentId, `${diagId}: STORAGE_READ_FAILED`);
-    }
+    await markUploadIntentFailed(intent.id, `${diagId}: STORAGE_READ_FAILED`);
     return NextResponse.json(
       {
         error: "Could not read the uploaded object for verification.",
@@ -171,15 +193,13 @@ export async function POST(
   try {
     meta = await validatePdfBuffer(buf, "application/pdf");
   } catch (err: unknown) {
-    await storage.delete(verifiedStorageKey).catch(() => {});
+    await safeDeleteIfUnregistered(intent.storageKey);
     const code = err instanceof PdfValidationError ? err.code : "INVALID_PDF";
     const msg =
       err instanceof PdfValidationError
         ? `${err.message} The invalid object was removed and your active book was not changed.`
         : "The uploaded file is not a valid PDF. Your active book was not changed.";
-    if (parsed.data.intentId) {
-      await markUploadIntentFailed(parsed.data.intentId, `${diagId}: ${code}`);
-    }
+    await markUploadIntentFailed(intent.id, `${diagId}: ${code}`);
     await recordAdminAuditLog({
       actorEmail: auth.email,
       action: "asset.upload_complete",
@@ -191,34 +211,54 @@ export async function POST(
     return NextResponse.json({ error: msg, code, diagnosticId: diagId }, { status: 400 });
   }
 
-  const asset = await createDigitalAsset({
-    productId: product.id,
-    originalFilename: verifiedFilename,
-    storageProvider: storage.name,
-    privateStorageKey: verifiedStorageKey,
-    mimeType: meta.mimeType,
-    sizeBytes: meta.sizeBytes,
-    checksum: meta.checksum,
-    pageCount: meta.pageCount,
-    pageWidthPt: meta.pageWidthPt,
-    pageHeightPt: meta.pageHeightPt,
-    orientation: meta.orientation,
-    isTestEdition: parsed.data.isTestEdition,
-    setActive: parsed.data.activateNow,
-    uploadIntentId: parsed.data.intentId,
-  });
+  try {
+    const asset = await createDigitalAsset({
+      productId: product.id,
+      originalFilename: intent.originalFilename,
+      storageProvider: storage.name,
+      privateStorageKey: intent.storageKey,
+      mimeType: meta.mimeType,
+      sizeBytes: meta.sizeBytes,
+      checksum: meta.checksum,
+      pageCount: meta.pageCount,
+      pageWidthPt: meta.pageWidthPt,
+      pageHeightPt: meta.pageHeightPt,
+      orientation: meta.orientation,
+      isTestEdition: parsed.data.isTestEdition,
+      setActive: parsed.data.activateNow,
+      uploadIntentId: intent.id,
+    });
 
-  await recordAdminAuditLog({
-    actorEmail: auth.email,
-    action: "asset.upload_complete",
-    targetType: "digital_asset",
-    targetId: asset.id,
-    outcome: "success",
-    detail: `${diagId}: v${asset.version} (${asset.pageCount}p, ${asset.sizeBytes}B, sha256:${asset.checksum.slice(0, 12)})`,
-  });
+    await recordAdminAuditLog({
+      actorEmail: auth.email,
+      action: "asset.upload_complete",
+      targetType: "digital_asset",
+      targetId: asset.id,
+      outcome: "success",
+      detail: `${diagId}: v${asset.version} (${asset.pageCount}p, ${asset.sizeBytes}B, sha256:${asset.checksum.slice(0, 12)})`,
+    });
 
-  return NextResponse.json(
-    { asset, activated: parsed.data.activateNow, diagnosticId: diagId },
-    { status: 201, headers: { "Cache-Control": "private, no-store, max-age=0" } }
-  );
+    return NextResponse.json(
+      { asset, activated: parsed.data.activateNow, diagnosticId: diagId },
+      { status: 201, headers: { "Cache-Control": "private, no-store, max-age=0" } }
+    );
+  } catch (err: unknown) {
+    // Handle rare race where another worker registered the exact key first
+    const existing = await getDigitalAssetByStorageKey(intent.storageKey);
+    if (existing) {
+      return NextResponse.json(
+        { asset: existing, activated: false, idempotentReplay: true, diagnosticId: diagId },
+        { status: 200, headers: { "Cache-Control": "private, no-store, max-age=0" } }
+      );
+    }
+    await markUploadIntentFailed(intent.id, `${diagId}: DB_COMMIT_FAILED`);
+    return NextResponse.json(
+      {
+        error: err instanceof Error ? "Could not save validated asset metadata." : "Database error.",
+        code: "DB_COMMIT_FAILED",
+        diagnosticId: diagId,
+      },
+      { status: 500 }
+    );
+  }
 }

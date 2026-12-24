@@ -1,20 +1,33 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type Stripe from "stripe";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { ConfigValidationError, getEnv } from "@/lib/env";
 import { toPostgresPlaceholders } from "@/lib/db/client";
 import { closeDbForTests, getDb, INITIAL_PRODUCT_ID } from "@/lib/db/schema";
 import {
+  claimUploadIntentForProcessing,
+  claimWebhookEvent,
   cleanupExpiredUploadIntents,
   createDigitalAsset,
   createPendingOrder,
   createUploadIntent,
+  finalizeWebhookEvent,
   getUploadIntentById,
+  issueBrowserEntitlementBounded,
+  issueEntitlementForOrder,
   markUploadIntentFailed,
   recordWebhookEvent,
+  reserveDownloadAtomically,
+  updateOrderStatus,
+  updateStoreSettings,
 } from "@/lib/db/repository";
+import { processStripeWebhookEvent } from "@/lib/stripe/webhooks";
 import { S3PrivateStorage } from "@/lib/storage/private-storage";
+import nextConfig from "../next.config";
+import { POST as createProductPost } from "@/app/api/admin/products/route";
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tmcb-pg-test-"));
 const dbFile = path.join(tmpRoot, "pg-unit.sqlite");
@@ -37,7 +50,7 @@ afterAll(() => {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-describe("Postgres readiness, placeholders & upload intents", () => {
+describe("Postgres readiness, placeholders & hardening unit tests", () => {
   it("converts ? placeholders to $N while preserving literals", () => {
     const sql =
       "SELECT * FROM orders WHERE email = ? AND note = 'why?' AND status = ? AND quote = 'it''s ? ok' AND id = ?";
@@ -60,7 +73,105 @@ describe("Postgres readiness, placeholders & upload intents", () => {
     expect(getEnv().APP_ENV).toBe("production");
   });
 
-  it("tracks upload_intents through creation, failure, expiry cleanup, and completion", async () => {
+  it("F-01: configures restrictive CSP connect-src allowing Vercel Blob without https: wildcard", async () => {
+    const groups = await nextConfig.headers!();
+    const globalGroup = groups.find((g) => g.source === "/(.*)");
+    const csp = globalGroup?.headers.find((h) => h.key === "Content-Security-Policy")?.value || "";
+    expect(csp).toContain("https://blob.vercel-storage.com");
+    expect(csp).toContain("https://*.blob.vercel-storage.com");
+    expect(csp).toContain("https://api.stripe.com");
+    expect(csp).not.toMatch(/connect-src[^;]*\shttps:(\s|;|$)/);
+  });
+
+  it("F-03: rejects cross-origin POST /api/admin/products with 403 CSRF protection", async () => {
+    const req = new Request("http://localhost:3000/api/admin/products", {
+      method: "POST",
+      headers: {
+        Origin: "https://evil.example.com",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ slug: "x", title: "Evil", priceCents: 100, coverImage: "/x.jpg" }),
+    });
+    const res = await createProductPost(req);
+    expect(res.status).toBe(403);
+  });
+
+  it("F-02: allows retry after failed webhook and deduplicates processed events", async () => {
+    const c1 = await claimWebhookEvent({ eventId: "evt_retry_1", eventType: "checkout.session.completed" });
+    expect(c1).toBe("claimed");
+    const cConcurrent = await claimWebhookEvent({ eventId: "evt_retry_1", eventType: "checkout.session.completed" });
+    expect(cConcurrent).toBe("in_progress");
+
+    await finalizeWebhookEvent({
+      eventId: "evt_retry_1",
+      processingStatus: "failed",
+      failureReason: "transient DB error",
+    });
+
+    const cRetry = await claimWebhookEvent({ eventId: "evt_retry_1", eventType: "checkout.session.completed" });
+    expect(cRetry).toBe("claimed");
+
+    await finalizeWebhookEvent({ eventId: "evt_retry_1", processingStatus: "processed" });
+    const cDup = await claimWebhookEvent({ eventId: "evt_retry_1", eventType: "checkout.session.completed" });
+    expect(cDup).toBe("duplicate");
+  });
+
+  it("F-02: retries failed checkout.session.completed event end-to-end when asset is later added", async () => {
+    const order = await createPendingOrder({
+      productId: INITIAL_PRODUCT_ID,
+      amountSubtotal: 699,
+      currency: "usd",
+      stripeCheckoutSessionId: "cs_test_wh_retry_001",
+      environment: "test",
+    });
+    const event = {
+      id: "evt_wh_retry_001",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_test_wh_retry_001",
+          livemode: false,
+          status: "complete",
+          payment_status: "paid",
+          payment_intent: "pi_test_wh_retry_001",
+          currency: "usd",
+          amount_subtotal: 699,
+          amount_total: 699,
+          total_details: { amount_tax: 0 },
+          customer_details: { email: "retry@example.com" },
+          metadata: { orderId: order.id },
+        },
+      },
+    } as unknown as Stripe.Event;
+
+    // Attempt 1 fails because no asset exists yet
+    const r1 = await processStripeWebhookEvent(event);
+    expect(r1.status).toBe("failed");
+
+    // Seed asset, then retry — must NOT be suppressed as duplicate!
+    await createDigitalAsset({
+      productId: INITIAL_PRODUCT_ID,
+      originalFilename: "book.pdf",
+      storageProvider: "local",
+      privateStorageKey: "space-explorers/retry-book.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 1000,
+      checksum: "1".repeat(64),
+      pageCount: 2,
+      pageWidthPt: 612,
+      pageHeightPt: 792,
+      orientation: "portrait",
+      isTestEdition: true,
+      setActive: true,
+    });
+    const r2 = await processStripeWebhookEvent(event);
+    expect(r2.status).toBe("processed");
+
+    const r3 = await processStripeWebhookEvent(event);
+    expect(r3.status).toBe("duplicate");
+  });
+
+  it("F-04: enforces atomic upload_intents claim, ownership, replay & expiry cleanup", async () => {
     const intent1 = await createUploadIntent({
       productId: INITIAL_PRODUCT_ID,
       storageProvider: "vercel_blob",
@@ -71,10 +182,68 @@ describe("Postgres readiness, placeholders & upload intents", () => {
       diagnosticId: "diag_1",
       ttlMinutes: 15,
     });
-    expect(intent1.status).toBe("pending");
 
-    await markUploadIntentFailed(intent1.id, "SIZE_MISMATCH");
-    expect((await getUploadIntentById(intent1.id))?.status).toBe("failed");
+    const wrongOwner = await claimUploadIntentForProcessing({
+      intentId: intent1.id,
+      productId: INITIAL_PRODUCT_ID,
+      actorEmail: "other@example.com",
+      storageKey: intent1.storageKey,
+    });
+    expect(wrongOwner.outcome).toBe("forbidden");
+
+    const wrongKey = await claimUploadIntentForProcessing({
+      intentId: intent1.id,
+      productId: INITIAL_PRODUCT_ID,
+      actorEmail: "owner@example.com",
+      storageKey: "space-explorers/wrong.pdf",
+    });
+    expect(wrongKey.outcome).toBe("forbidden");
+
+    const claimed = await claimUploadIntentForProcessing({
+      intentId: intent1.id,
+      productId: INITIAL_PRODUCT_ID,
+      actorEmail: "owner@example.com",
+      storageKey: intent1.storageKey,
+    });
+    expect(claimed.outcome).toBe("claimed");
+
+    const duplicateClaim = await claimUploadIntentForProcessing({
+      intentId: intent1.id,
+      productId: INITIAL_PRODUCT_ID,
+      actorEmail: "owner@example.com",
+      storageKey: intent1.storageKey,
+    });
+    expect(duplicateClaim.outcome).toBe("in_progress");
+
+    const asset = await createDigitalAsset({
+      productId: INITIAL_PRODUCT_ID,
+      originalFilename: "book-v1.pdf",
+      storageProvider: "vercel_blob",
+      privateStorageKey: intent1.storageKey,
+      mimeType: "application/pdf",
+      sizeBytes: 1024,
+      checksum: "0".repeat(64),
+      pageCount: 85,
+      pageWidthPt: 612,
+      pageHeightPt: 792,
+      orientation: "portrait",
+      isTestEdition: false,
+      setActive: false,
+      uploadIntentId: intent1.id,
+    });
+    const replay = await claimUploadIntentForProcessing({
+      intentId: intent1.id,
+      productId: INITIAL_PRODUCT_ID,
+      actorEmail: "owner@example.com",
+      storageKey: intent1.storageKey,
+    });
+    expect(replay.outcome).toBe("already_completed");
+    if (replay.outcome === "already_completed") {
+      expect(replay.asset?.id).toBe(asset.id);
+    }
+
+    await markUploadIntentFailed(intent1.id, "SHOULD_NOT_OVERWRITE_COMPLETED");
+    expect((await getUploadIntentById(intent1.id))?.status).toBe("completed");
 
     const expiredIntent = await createUploadIntent({
       productId: INITIAL_PRODUCT_ID,
@@ -89,36 +258,59 @@ describe("Postgres readiness, placeholders & upload intents", () => {
     const cleaned = await cleanupExpiredUploadIntents();
     expect(cleaned.map((i) => i.id)).toContain(expiredIntent.id);
     expect((await getUploadIntentById(expiredIntent.id))?.status).toBe("expired");
+  });
 
-    const intentOk = await createUploadIntent({
-      productId: INITIAL_PRODUCT_ID,
-      storageProvider: "vercel_blob",
-      storageKey: "space-explorers/intent-ok.pdf",
-      originalFilename: "candidate.pdf",
-      expectedSizeBytes: 2048,
-      createdByEmail: "owner@example.com",
-      diagnosticId: "diag_3",
-      ttlMinutes: 15,
-    });
+  it("F-05 & F-07: reserves downloads atomically and bounds browser entitlement issuance", async () => {
+    await updateStoreSettings({ maxDownloads: 2 });
     const asset = await createDigitalAsset({
       productId: INITIAL_PRODUCT_ID,
-      originalFilename: "candidate.pdf",
-      storageProvider: "vercel_blob",
-      privateStorageKey: intentOk.storageKey,
+      originalFilename: "test.pdf",
+      storageProvider: "local",
+      privateStorageKey: "space-explorers/dl-test.pdf",
       mimeType: "application/pdf",
-      sizeBytes: 2048,
-      checksum: "0".repeat(64),
-      pageCount: 85,
+      sizeBytes: 1000,
+      checksum: crypto.randomBytes(32).toString("hex"),
+      pageCount: 2,
       pageWidthPt: 612,
       pageHeightPt: 792,
       orientation: "portrait",
-      isTestEdition: false,
-      setActive: false,
-      uploadIntentId: intentOk.id,
+      isTestEdition: true,
+      setActive: true,
     });
-    const completed = await getUploadIntentById(intentOk.id);
-    expect(completed?.status).toBe("completed");
-    expect(completed?.assetId).toBe(asset.id);
+    const order = await createPendingOrder({
+      productId: INITIAL_PRODUCT_ID,
+      amountSubtotal: 699,
+      stripeCheckoutSessionId: "cs_test_bounded_001",
+      environment: "test",
+    });
+    const paidOrder = (await updateOrderStatus(order.id, {
+      paymentStatus: "paid",
+      fulfillmentStatus: "fulfilled",
+      paidAt: new Date().toISOString(),
+    }))!;
+
+    // Browser token cap = 5
+    for (let i = 0; i < 5; i += 1) {
+      const issued = await issueBrowserEntitlementBounded({ order: paidOrder, digitalAssetId: asset.id });
+      expect(issued.ok).toBe(true);
+    }
+    const sixth = await issueBrowserEntitlementBounded({ order: paidOrder, digitalAssetId: asset.id });
+    expect(sixth.ok).toBe(false);
+    if (!sixth.ok) expect(sixth.reason).toBe("cap_reached");
+
+    // Stale order (>24h) rejected
+    const staleOrder = { ...paidOrder, paidAt: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString() };
+    const staleAttempt = await issueBrowserEntitlementBounded({ order: staleOrder, digitalAssetId: asset.id });
+    expect(staleAttempt.ok).toBe(false);
+    if (!staleAttempt.ok) expect(staleAttempt.reason).toBe("window_expired");
+
+    // Atomic reservation stops at maxDownloads=2
+    const ent = await issueEntitlementForOrder({ orderId: paidOrder.id, digitalAssetId: asset.id, source: "email" });
+    expect((await reserveDownloadAtomically({ rawToken: ent.rawToken })).ok).toBe(true);
+    expect((await reserveDownloadAtomically({ rawToken: ent.rawToken })).ok).toBe(true);
+    const blocked = await reserveDownloadAtomically({ rawToken: ent.rawToken });
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.reason).toBe("limit_reached");
   });
 
   it("enforces unique Stripe checkout session & webhook deduplication constraints", async () => {
@@ -151,7 +343,7 @@ describe("Postgres readiness, placeholders & upload intents", () => {
     expect(second).toBe(false);
   });
 
-  it("signs S3/R2 presigned GET URLs with response-content-disposition and short TTL", () => {
+  it("signs S3/R2 presigned GET URLs and includes friendly filename in storage keys (F-08)", () => {
     const s3 = new S3PrivateStorage({
       bucket: "tmcb-private-staging",
       region: "auto",
@@ -159,12 +351,10 @@ describe("Postgres readiness, placeholders & upload intents", () => {
       accessKeyId: "ak_test",
       secretAccessKey: "sk_test_never_leak",
     });
-    const getUrl = s3.createPresignedGetUrl(
-      "space-explorers/book.pdf",
-      "Space Explorers.pdf",
-      "attachment",
-      120
-    );
+    const key = s3.generateKey("space-explorers", "pdf", "Space Explorers Digital.pdf");
+    expect(key).toMatch(/^space-explorers\/[a-f0-9-]+\/Space-Explorers-Digital\.pdf$/);
+
+    const getUrl = s3.createPresignedGetUrl(key, "Space Explorers.pdf", "attachment", 120);
     expect(getUrl).toContain("X-Amz-Algorithm=AWS4-HMAC-SHA256");
     expect(getUrl).toContain("X-Amz-Expires=120");
     expect(getUrl).toContain("response-content-type=application%2Fpdf");

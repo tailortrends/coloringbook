@@ -24,8 +24,8 @@ const createProductSchema = z.object({
   coverImage: z.string().min(1).max(300),
 });
 
-export async function GET() {
-  const auth = await requireAdmin();
+export async function GET(request: Request) {
+  const auth = await requireAdmin(request);
   if (auth instanceof NextResponse) return auth;
 
   const rawProducts = await listProducts();
@@ -39,7 +39,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin(request);
   if (auth instanceof NextResponse) return auth;
 
   let body: unknown;

@@ -100,7 +100,7 @@ export async function POST(
   // issue a narrowly scoped short-lived presigned PUT URL so large PDFs upload directly.
   if (isVercelBlobConfigured(env) || isS3StorageConfigured(env)) {
     const storage = getPrivateStorage();
-    const storageKey = storage.generateKey(product.slug, "pdf");
+    const storageKey = storage.generateKey(product.slug, "pdf", safeName);
     if (storage.createPresignedPutUrl) {
       const expiresIn = 600;
       const uploadUrl = await storage.createPresignedPutUrl(

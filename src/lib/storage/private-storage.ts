@@ -13,7 +13,7 @@ export interface PrivateObjectMetadata {
 export interface PrivateStorageProvider {
   readonly name: string;
   readonly isPersistent: boolean;
-  generateKey(prefix?: string, ext?: string): string;
+  generateKey(prefix?: string, ext?: string, friendlyName?: string): string;
   put(key: string, data: Buffer, contentType?: string): Promise<void>;
   getBuffer(key: string): Promise<Buffer>;
   getStream?(key: string): Promise<ReadableStream<Uint8Array> | null>;
@@ -40,6 +40,23 @@ function assertSafeKey(key: string): void {
   if (!SAFE_KEY_PATTERN.test(key) || key.includes("..") || key.startsWith("/")) {
     throw new Error("Invalid private storage key.");
   }
+}
+
+function buildStorageKey(prefix = "products", ext = "pdf", friendlyName?: string): string {
+  const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40) || "products";
+  const safeExt = ext.replace(/[^a-zA-Z0-9]/g, "").toLowerCase().slice(0, 10) || "pdf";
+  const uuid = crypto.randomUUID();
+  if (friendlyName) {
+    const base = friendlyName
+      .replace(/\.[^.]+$/, "")
+      .replace(/[^a-zA-Z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 64);
+    if (base) {
+      return `${safePrefix}/${uuid}/${base}.${safeExt}`;
+    }
+  }
+  return `${safePrefix}/${uuid}.${safeExt}`;
 }
 
 function sanitizeHeaderFilename(filename: string): string {
@@ -79,10 +96,8 @@ export class LocalPrivateStorage implements PrivateStorageProvider {
     return resolved;
   }
 
-  generateKey(prefix = "products", ext = "pdf"): string {
-    const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40) || "products";
-    const safeExt = ext.replace(/[^a-zA-Z0-9]/g, "").toLowerCase().slice(0, 10) || "pdf";
-    return `${safePrefix}/${crypto.randomUUID()}.${safeExt}`;
+  generateKey(prefix = "products", ext = "pdf", friendlyName?: string): string {
+    return buildStorageKey(prefix, ext, friendlyName);
   }
 
   async put(key: string, data: Buffer): Promise<void> {
@@ -142,10 +157,8 @@ export class VercelBlobPrivateStorage implements PrivateStorageProvider {
     }
   }
 
-  generateKey(prefix = "products", ext = "pdf"): string {
-    const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40) || "products";
-    const safeExt = ext.replace(/[^a-zA-Z0-9]/g, "").toLowerCase().slice(0, 10) || "pdf";
-    return `${safePrefix}/${crypto.randomUUID()}.${safeExt}`;
+  generateKey(prefix = "products", ext = "pdf", friendlyName?: string): string {
+    return buildStorageKey(prefix, ext, friendlyName);
   }
 
   async put(key: string, data: Buffer, contentType = "application/pdf"): Promise<void> {
@@ -253,6 +266,8 @@ export class VercelBlobPrivateStorage implements PrivateStorageProvider {
     expiresSeconds = 120
   ): Promise<string> {
     assertSafeKey(key);
+    void _downloadFilename;
+    void _disposition;
     const validUntil = Date.now() + Math.min(Math.max(expiresSeconds, 60), 900) * 1000;
     const issued = await issueSignedToken({
       token: this.token,
@@ -326,10 +341,8 @@ export class S3PrivateStorage implements PrivateStorageProvider {
     }
   }
 
-  generateKey(prefix = "products", ext = "pdf"): string {
-    const safePrefix = prefix.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 40) || "products";
-    const safeExt = ext.replace(/[^a-zA-Z0-9]/g, "").toLowerCase().slice(0, 10) || "pdf";
-    return `${safePrefix}/${crypto.randomUUID()}.${safeExt}`;
+  generateKey(prefix = "products", ext = "pdf", friendlyName?: string): string {
+    return buildStorageKey(prefix, ext, friendlyName);
   }
 
   private getSigningKey(dateStamp: string): Buffer {

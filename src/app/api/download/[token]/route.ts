@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { hashIp } from "@/lib/crypto";
-import { incrementDownloadCount, recordDownloadEvent } from "@/lib/db/repository";
-import { validateDownloadToken } from "@/lib/download/service";
+import {
+  reserveDownloadAtomically,
+  rollbackDownloadReservation,
+} from "@/lib/db/repository";
 import { getPrivateStorage } from "@/lib/storage/private-storage";
 
 export const runtime = "nodejs";
@@ -16,13 +18,15 @@ export async function GET(
   const ipHash = hashIp(ip);
   const userAgent = request.headers.get("user-agent");
 
-  const validation = await validateDownloadToken(token, {
-    logDenied: true,
+  // F-05: Atomically validate + reserve download slot under row-level locks BEFORE
+  // issuing any signed URL or reading file bytes, closing concurrent TOCTOU races.
+  const reservation = await reserveDownloadAtomically({
+    rawToken: token,
     ipHash,
     userAgent,
   });
 
-  if (!validation.ok) {
+  if (!reservation.ok) {
     const statusMap = {
       invalid: 404,
       unpaid: 403,
@@ -33,15 +37,15 @@ export async function GET(
     } as const;
 
     return NextResponse.json(
-      { error: validation.message, reason: validation.reason },
+      { error: reservation.message, reason: reservation.reason },
       {
-        status: statusMap[validation.reason],
+        status: statusMap[reservation.reason],
         headers: { "Cache-Control": "private, no-store, max-age=0" },
       }
     );
   }
 
-  const downloadFilename = validation.asset.isTestEdition
+  const downloadFilename = reservation.asset.isTestEdition
     ? "Space-Explorers-TEST-EDITION.pdf"
     : "Space-Explorers-The-Great-Cosmic-Adventure.pdf";
 
@@ -53,19 +57,11 @@ export async function GET(
   if (storage.createPresignedGetUrl) {
     try {
       const signedUrl = await storage.createPresignedGetUrl(
-        validation.asset.privateStorageKey,
+        reservation.asset.privateStorageKey,
         downloadFilename,
         "attachment",
         120
       );
-      await incrementDownloadCount(validation.entitlement.id);
-      await recordDownloadEvent({
-        entitlementId: validation.entitlement.id,
-        orderId: validation.order.id,
-        outcome: "allowed",
-        ipHash,
-        userAgent,
-      });
 
       return new NextResponse(null, {
         status: 302,
@@ -77,13 +73,9 @@ export async function GET(
         },
       });
     } catch {
-      await recordDownloadEvent({
-        entitlementId: validation.entitlement.id,
-        orderId: validation.order.id,
-        outcome: "denied_missing_asset",
-        ipHash,
-        userAgent,
-      });
+      await rollbackDownloadReservation(reservation.entitlement.id, reservation.eventId).catch(
+        () => {}
+      );
       return NextResponse.json(
         { error: "Unable to generate a secure download link right now. Please contact support." },
         { status: 503, headers: { "Cache-Control": "private, no-store, max-age=0" } }
@@ -93,29 +85,16 @@ export async function GET(
 
   let fileBuffer: Buffer;
   try {
-    fileBuffer = await storage.getBuffer(validation.asset.privateStorageKey);
+    fileBuffer = await storage.getBuffer(reservation.asset.privateStorageKey);
   } catch {
-    await recordDownloadEvent({
-      entitlementId: validation.entitlement.id,
-      orderId: validation.order.id,
-      outcome: "denied_missing_asset",
-      ipHash,
-      userAgent,
-    });
+    await rollbackDownloadReservation(reservation.entitlement.id, reservation.eventId).catch(
+      () => {}
+    );
     return NextResponse.json(
       { error: "Unable to read the digital file right now. Please contact support." },
       { status: 503, headers: { "Cache-Control": "private, no-store, max-age=0" } }
     );
   }
-
-  await incrementDownloadCount(validation.entitlement.id);
-  await recordDownloadEvent({
-    entitlementId: validation.entitlement.id,
-    orderId: validation.order.id,
-    outcome: "allowed",
-    ipHash,
-    userAgent,
-  });
 
   return new NextResponse(new Uint8Array(fileBuffer), {
     status: 200,

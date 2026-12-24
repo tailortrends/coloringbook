@@ -40,6 +40,13 @@ export async function POST(request: Request) {
 
   const result = await processStripeWebhookEvent(event);
 
+  if (result.status === "in_progress") {
+    return NextResponse.json(
+      { received: false, status: result.status, message: result.message },
+      { status: 409 }
+    );
+  }
+
   if (result.status === "failed") {
     return NextResponse.json(
       { received: false, status: result.status, message: result.message },
