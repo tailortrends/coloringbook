@@ -1,0 +1,86 @@
+# Firebase App Hosting compatibility template (NOT deployed / NOT linked to billing).
+# Safe to keep in the repo alongside Vercel; Vercel ignores this file completely.
+# Before any future Firebase deployment:
+#   1. Owner must approve upgrading the Firebase project to Blaze.
+#   2. Create secrets via `firebase apphosting:secrets:set <NAME>` (never commit values).
+#   3. Keep `ALLOW_LIVE_STRIPE` set to "false" until controlled launch sign-off.
+
+runConfig:
+  cpu: 1
+  memoryMiB: 512
+  minInstances: 0
+  maxInstances: 3
+  concurrency: 80
+
+env:
+  - variable: APP_ENV
+    value: production
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: PUBLIC_APP_URL
+    value: https://www.tailormadecoloringbook.com
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: ALLOW_LIVE_STRIPE
+    value: "false"
+    availability:
+      - RUNTIME
+  - variable: MAX_PDF_UPLOAD_MB
+    value: "60"
+    availability:
+      - RUNTIME
+  - variable: EMAIL_PROVIDER
+    value: resend
+    availability:
+      - RUNTIME
+  - variable: EMAIL_FROM
+    value: "TailorMade Coloring Book <orders@tailormadecoloringbook.com>"
+    availability:
+      - RUNTIME
+  - variable: SUPPORT_EMAIL
+    value: tailormadecoloringbook@gmail.com
+    availability:
+      - RUNTIME
+  - variable: OWNER_NOTIFICATION_EMAIL
+    value: tailormadecoloringbook@gmail.com
+    availability:
+      - RUNTIME
+  - variable: ADMIN_EMAIL
+    value: tailormadecoloringbook@gmail.com
+    availability:
+      - RUNTIME
+  # Uncomment and bind Cloud Secret Manager secrets only after owner approves Firebase setup:
+  # - variable: DATABASE_URL
+  #   secret: DATABASE_URL
+  # - variable: STRIPE_SECRET_KEY
+  #   secret: STRIPE_SECRET_KEY
+  # - variable: STRIPE_PUBLISHABLE_KEY
+  #   secret: STRIPE_PUBLISHABLE_KEY
+  # - variable: STRIPE_WEBHOOK_SECRET
+  #   secret: STRIPE_WEBHOOK_SECRET
+  # - variable: STRIPE_PRODUCT_ID
+  #   secret: STRIPE_PRODUCT_ID
+  # - variable: STRIPE_PRICE_ID
+  #   secret: STRIPE_PRICE_ID
+  # - variable: RESEND_API_KEY
+  #   secret: RESEND_API_KEY
+  # - variable: ADMIN_PASSWORD_HASH
+  #   secret: ADMIN_PASSWORD_HASH
+  # - variable: ADMIN_SESSION_SECRET
+  #   secret: ADMIN_SESSION_SECRET
+  # - variable: DOWNLOAD_TOKEN_SECRET
+  #   secret: DOWNLOAD_TOKEN_SECRET
+  # - variable: PRIVATE_STORAGE_PROVIDER
+  #   value: s3   # Use Cloudflare R2 (zero egress) via S3_* secrets below
+  # - variable: S3_BUCKET
+  #   secret: S3_BUCKET
+  # - variable: S3_REGION
+  #   value: auto
+  # - variable: S3_ENDPOINT
+  #   secret: S3_ENDPOINT
+  # - variable: S3_ACCESS_KEY_ID
+  #   secret: S3_ACCESS_KEY_ID
+  # - variable: S3_SECRET_ACCESS_KEY
+  #   secret: S3_SECRET_ACCESS_KEY

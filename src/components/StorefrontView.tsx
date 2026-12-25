@@ -197,7 +197,14 @@ export function StorefrontView({
 
               <p className="digital-disclosure">
                 <span aria-hidden="true">📄</span>
-                <span>Digital PDF download. No physical product will be shipped.</span>
+                <span>
+                  This is a digital download. No physical product will be shipped. Sales are
+                  generally final after successful download. Please review our{" "}
+                  <Link href="/refunds" style={{ color: "var(--cyan)", textDecoration: "underline" }}>
+                    Refund Policy
+                  </Link>{" "}
+                  before purchasing.
+                </span>
               </p>
             </div>
 
@@ -528,7 +535,14 @@ export function StorefrontView({
             <div className="cta-banner">
               <div>
                 <h2 id="final-cta-heading">{product.title}</h2>
-                <p>{priceFormatted} USD • Digital PDF download • No physical product will be shipped.</p>
+                <p>
+                  {priceFormatted} USD • Digital download only — no physical product will be
+                  shipped. Sales are generally final after successful download (
+                  <Link href="/refunds" style={{ color: "var(--cyan)", textDecoration: "underline" }}>
+                    Refund Policy
+                  </Link>
+                  ).
+                </p>
               </div>
               <div className="banner-actions">
                 <PurchaseButton

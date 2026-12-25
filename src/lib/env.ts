@@ -30,7 +30,7 @@ const envSchema = z.object({
     .default(HARD_MAX_PDF_UPLOAD_MB),
   EMAIL_PROVIDER: z.enum(["local", "resend"]).default("local"),
   RESEND_API_KEY: z.string().default(""),
-  EMAIL_FROM: z.string().default("TailorMade Coloring Book <noreply@tailormadecoloringbook.com>"),
+  EMAIL_FROM: z.string().default("TailorMade Coloring Book <orders@tailormadecoloringbook.com>"),
   SUPPORT_EMAIL: z.string().email().default("tailormadecoloringbook@gmail.com"),
   OWNER_NOTIFICATION_EMAIL: z.string().default("tailormadecoloringbook@gmail.com"),
   DOWNLOAD_TOKEN_SECRET: z.string().default("dev-only-download-secret-change-in-production"),
@@ -124,7 +124,7 @@ export function getEnv(): AppEnv {
     MAX_PDF_UPLOAD_MB: process.env.MAX_PDF_UPLOAD_MB || "60",
     EMAIL_PROVIDER: process.env.EMAIL_PROVIDER || (process.env.RESEND_API_KEY ? "resend" : "local"),
     RESEND_API_KEY: process.env.RESEND_API_KEY || "",
-    EMAIL_FROM: process.env.EMAIL_FROM || "TailorMade Coloring Book <noreply@tailormadecoloringbook.com>",
+    EMAIL_FROM: process.env.EMAIL_FROM || "TailorMade Coloring Book <orders@tailormadecoloringbook.com>",
     SUPPORT_EMAIL: process.env.SUPPORT_EMAIL || "tailormadecoloringbook@gmail.com",
     OWNER_NOTIFICATION_EMAIL: process.env.OWNER_NOTIFICATION_EMAIL || "tailormadecoloringbook@gmail.com",
     DOWNLOAD_TOKEN_SECRET:
@@ -142,12 +142,34 @@ export function getEnv(): AppEnv {
 
   const data = parsed.data;
   const trimmedKey = data.STRIPE_SECRET_KEY.trim();
+  const trimmedPubKey = data.STRIPE_PUBLISHABLE_KEY.trim();
   const isLiveKey = trimmedKey.startsWith("sk_live_") || trimmedKey.startsWith("rk_live_");
   const isTestKey = trimmedKey.startsWith("sk_test_") || trimmedKey.startsWith("rk_test_");
+  const isLivePubKey = trimmedPubKey.startsWith("pk_live_");
+  const isTestPubKey = trimmedPubKey.startsWith("pk_test_");
+  const liveAllowed = data.APP_ENV === "production" && data.ALLOW_LIVE_STRIPE === "true";
 
-  if (isLiveKey && !(data.APP_ENV === "production" && data.ALLOW_LIVE_STRIPE === "true")) {
+  if ((isLiveKey || isLivePubKey) && !liveAllowed) {
     throw new LiveStripeGuardError(
       "Refusing to initialize Stripe with a LIVE key outside authorized production mode. Set APP_ENV=production and ALLOW_LIVE_STRIPE=true only when explicitly approved."
+    );
+  }
+
+  if (liveAllowed && (isTestKey || isTestPubKey)) {
+    throw new ConfigValidationError(
+      "Refusing to run production with ALLOW_LIVE_STRIPE=true using TEST Stripe credentials."
+    );
+  }
+
+  if (isLiveKey && isTestPubKey) {
+    throw new ConfigValidationError(
+      "Incompatible Stripe credentials: live secret key cannot be paired with a test publishable key."
+    );
+  }
+
+  if (isTestKey && isLivePubKey) {
+    throw new ConfigValidationError(
+      "Incompatible Stripe credentials: test secret key cannot be paired with a live publishable key."
     );
   }
 

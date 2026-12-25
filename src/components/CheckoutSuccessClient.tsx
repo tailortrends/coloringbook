@@ -203,8 +203,12 @@ export function CheckoutSuccessClient({ sessionId }: { sessionId: string }) {
             Need a new link later? Visit{" "}
             <Link href="/recover" style={{ color: "var(--cyan)" }}>
               Recover Download
-            </Link>{" "}
-            or email{" "}
+            </Link>
+            , review our{" "}
+            <Link href="/refunds" style={{ color: "var(--cyan)" }}>
+              Refund Policy
+            </Link>
+            , or email{" "}
             <a
               href={`mailto:${data.supportEmail || "tailormadecoloringbook@gmail.com"}`}
               style={{ color: "var(--cyan)" }}
