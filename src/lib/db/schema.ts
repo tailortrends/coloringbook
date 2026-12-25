@@ -151,9 +151,11 @@ export function initSchema(db: DatabaseSync): void {
       event_id TEXT PRIMARY KEY,
       provider TEXT NOT NULL DEFAULT 'stripe',
       event_type TEXT NOT NULL,
-      processing_status TEXT NOT NULL CHECK (processing_status IN ('processing', 'processed', 'ignored', 'failed')),
+      processing_status TEXT NOT NULL CHECK (processing_status IN ('processing', 'processed', 'ignored', 'failed', 'permanent_failed')),
       claimed_at TEXT,
       attempt_count INTEGER NOT NULL DEFAULT 1,
+      lease_token TEXT,
+      lease_expires_at TEXT,
       processed_at TEXT NOT NULL,
       failure_reason TEXT
     );
@@ -219,6 +221,8 @@ export function initSchema(db: DatabaseSync): void {
       created_by_email TEXT NOT NULL,
       diagnostic_id TEXT NOT NULL,
       claimed_at TEXT,
+      lease_token TEXT,
+      lease_expires_at TEXT,
       failure_reason TEXT,
       asset_id TEXT,
       expires_at TEXT NOT NULL,
@@ -234,7 +238,79 @@ export function initSchema(db: DatabaseSync): void {
       reset_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_rate_limits_reset ON rate_limits(reset_at);
+
+    CREATE TABLE IF NOT EXISTS stripe_payment_events (
+      event_id TEXT PRIMARY KEY,
+      stripe_payment_intent_id TEXT NOT NULL,
+      stripe_charge_id TEXT,
+      event_type TEXT NOT NULL,
+      outcome TEXT NOT NULL CHECK (outcome IN (
+        'full_refund',
+        'partial_refund',
+        'dispute_opened',
+        'dispute_won',
+        'dispute_lost',
+        'dispute_closed'
+      )),
+      amount_cents INTEGER,
+      currency TEXT,
+      raw_status TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_stripe_payment_events_pi
+      ON stripe_payment_events(stripe_payment_intent_id);
+
+    CREATE TABLE IF NOT EXISTS email_outbox (
+      id TEXT PRIMARY KEY,
+      idempotency_key TEXT NOT NULL UNIQUE,
+      order_id TEXT,
+      email_type TEXT NOT NULL CHECK (email_type IN ('purchase_confirmation', 'download_recovery', 'owner_notification')),
+      recipient TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'sent', 'failed', 'permanent_failed')),
+      lease_token TEXT,
+      lease_expires_at TEXT,
+      attempt_count INTEGER NOT NULL DEFAULT 0,
+      max_attempts INTEGER NOT NULL DEFAULT 5,
+      next_attempt_at TEXT NOT NULL,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_email_outbox_due
+      ON email_outbox(status, next_attempt_at);
+
+    CREATE TABLE IF NOT EXISTS operational_alerts (
+      id TEXT PRIMARY KEY,
+      category TEXT NOT NULL,
+      severity TEXT NOT NULL CHECK (severity IN ('info', 'warning', 'high', 'critical')),
+      source_id TEXT,
+      message TEXT NOT NULL,
+      detail_json TEXT NOT NULL DEFAULT '{}',
+      acknowledged_at TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_operational_alerts_created
+      ON operational_alerts(created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS storage_deletions (
+      id TEXT PRIMARY KEY,
+      storage_provider TEXT NOT NULL,
+      storage_key TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'completed', 'skipped_registered', 'failed')),
+      attempt_count INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_storage_deletions_status
+      ON storage_deletions(status, created_at);
   `);
+
+  upgradeLegacySqliteSchema(db);
 
   const now = new Date().toISOString();
 
@@ -314,6 +390,145 @@ export function initSchema(db: DatabaseSync): void {
       now,
       now
     );
+  }
+}
+
+export function upgradeLegacySqliteSchema(db: DatabaseSync): void {
+  const tableColumns = (table: string): Set<string> => {
+    const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    return new Set(rows.map((r) => r.name));
+  };
+  const tableSql = (table: string): string => {
+    const row = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(table) as { sql?: string } | undefined;
+    return row?.sql || "";
+  };
+
+  // 1. download_entitlements: add missing 'source' column from legacy 001 schema
+  const entCols = tableColumns("download_entitlements");
+  if (entCols.size > 0 && !entCols.has("source")) {
+    db.exec("ALTER TABLE download_entitlements ADD COLUMN source TEXT NOT NULL DEFAULT 'email'");
+  }
+  if (entCols.size > 0) {
+    db.exec(
+      "CREATE INDEX IF NOT EXISTS idx_entitlements_order_source ON download_entitlements(order_id, source, status)"
+    );
+  }
+
+  // 2. webhook_events: rebuild if CHECK constraint lacks 'processing' or 'permanent_failed', or add lease cols
+  const whSql = tableSql("webhook_events");
+  const whCols = tableColumns("webhook_events");
+  if (
+    whCols.size > 0 &&
+    (!whSql.includes("'processing'") || !whSql.includes("'permanent_failed'"))
+  ) {
+    const hasClaimed = whCols.has("claimed_at");
+    const hasAttempt = whCols.has("attempt_count");
+    const hasLeaseToken = whCols.has("lease_token");
+    const hasLeaseExp = whCols.has("lease_expires_at");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        CREATE TABLE webhook_events__new (
+          event_id TEXT PRIMARY KEY,
+          provider TEXT NOT NULL DEFAULT 'stripe',
+          event_type TEXT NOT NULL,
+          processing_status TEXT NOT NULL CHECK (processing_status IN ('processing', 'processed', 'ignored', 'failed', 'permanent_failed')),
+          claimed_at TEXT,
+          attempt_count INTEGER NOT NULL DEFAULT 1,
+          lease_token TEXT,
+          lease_expires_at TEXT,
+          processed_at TEXT NOT NULL,
+          failure_reason TEXT
+        );
+        INSERT INTO webhook_events__new (
+          event_id, provider, event_type, processing_status, claimed_at,
+          attempt_count, lease_token, lease_expires_at, processed_at, failure_reason
+        )
+        SELECT
+          event_id, provider, event_type, processing_status,
+          ${hasClaimed ? "claimed_at" : "NULL"},
+          ${hasAttempt ? "attempt_count" : "1"},
+          ${hasLeaseToken ? "lease_token" : "NULL"},
+          ${hasLeaseExp ? "lease_expires_at" : "NULL"},
+          processed_at, failure_reason
+        FROM webhook_events;
+        DROP TABLE webhook_events;
+        ALTER TABLE webhook_events__new RENAME TO webhook_events;
+      `);
+      db.exec("COMMIT");
+    } catch (err) {
+      try { db.exec("ROLLBACK"); } catch { /* ignore */ }
+      throw err;
+    }
+  } else if (whCols.size > 0) {
+    if (!whCols.has("claimed_at")) db.exec("ALTER TABLE webhook_events ADD COLUMN claimed_at TEXT");
+    if (!whCols.has("attempt_count")) db.exec("ALTER TABLE webhook_events ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 1");
+    if (!whCols.has("lease_token")) db.exec("ALTER TABLE webhook_events ADD COLUMN lease_token TEXT");
+    if (!whCols.has("lease_expires_at")) db.exec("ALTER TABLE webhook_events ADD COLUMN lease_expires_at TEXT");
+  }
+
+  // 3. upload_intents: rebuild if CHECK lacks 'processing', otherwise add missing columns
+  const upSql = tableSql("upload_intents");
+  const upCols = tableColumns("upload_intents");
+  if (upCols.size > 0 && !upSql.includes("'processing'")) {
+    const hasClaimed = upCols.has("claimed_at");
+    const hasLeaseToken = upCols.has("lease_token");
+    const hasLeaseExp = upCols.has("lease_expires_at");
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        CREATE TABLE upload_intents__new (
+          id TEXT PRIMARY KEY,
+          product_id TEXT NOT NULL,
+          storage_provider TEXT NOT NULL,
+          storage_key TEXT NOT NULL UNIQUE,
+          original_filename TEXT NOT NULL,
+          expected_size_bytes INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'completed', 'failed', 'expired')),
+          created_by_email TEXT NOT NULL,
+          diagnostic_id TEXT NOT NULL,
+          claimed_at TEXT,
+          lease_token TEXT,
+          lease_expires_at TEXT,
+          failure_reason TEXT,
+          asset_id TEXT,
+          expires_at TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+        );
+        INSERT INTO upload_intents__new (
+          id, product_id, storage_provider, storage_key, original_filename,
+          expected_size_bytes, status, created_by_email, diagnostic_id,
+          claimed_at, lease_token, lease_expires_at, failure_reason, asset_id,
+          expires_at, created_at, updated_at
+        )
+        SELECT
+          id, product_id, storage_provider, storage_key, original_filename,
+          expected_size_bytes, status, created_by_email, diagnostic_id,
+          ${hasClaimed ? "claimed_at" : "NULL"},
+          ${hasLeaseToken ? "lease_token" : "NULL"},
+          ${hasLeaseExp ? "lease_expires_at" : "NULL"},
+          failure_reason, asset_id, expires_at, created_at, updated_at
+        FROM upload_intents;
+        DROP TABLE upload_intents;
+        ALTER TABLE upload_intents__new RENAME TO upload_intents;
+        CREATE INDEX IF NOT EXISTS idx_upload_intents_expires ON upload_intents(expires_at);
+      `);
+      db.exec("COMMIT");
+    } catch (err) {
+      try { db.exec("ROLLBACK"); } catch { /* ignore */ }
+      throw err;
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON");
+    }
+  } else if (upCols.size > 0) {
+    if (!upCols.has("claimed_at")) db.exec("ALTER TABLE upload_intents ADD COLUMN claimed_at TEXT");
+    if (!upCols.has("lease_token")) db.exec("ALTER TABLE upload_intents ADD COLUMN lease_token TEXT");
+    if (!upCols.has("lease_expires_at")) db.exec("ALTER TABLE upload_intents ADD COLUMN lease_expires_at TEXT");
   }
 }
 

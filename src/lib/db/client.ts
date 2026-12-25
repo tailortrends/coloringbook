@@ -24,6 +24,28 @@ export interface DbClient {
 
 const MIGRATION_ADVISORY_LOCK_ID = 78421901;
 
+export class MigrationChecksumMismatchError extends Error {
+  constructor(
+    public readonly version: string,
+    public readonly expected: string,
+    public readonly actual: string
+  ) {
+    super(
+      `Migration checksum mismatch for ${version}: database has ${expected.slice(0, 12)}, disk has ${actual.slice(0, 12)}. Historical migrations are immutable.`
+    );
+    this.name = "MigrationChecksumMismatchError";
+  }
+}
+
+export class PendingMigrationsError extends Error {
+  constructor(public readonly missingVersions: string[]) {
+    super(
+      `Database is missing required migrations (${missingVersions.join(", ")}). Automatic runtime DDL is disabled; run "npm run db:migrate" as a release step.`
+    );
+    this.name = "PendingMigrationsError";
+  }
+}
+
 /**
  * Deterministically converts SQLite-style `?` parameter placeholders to PostgreSQL `$1, $2, ...`
  * while ignoring `?` inside single-quoted SQL string literals.
@@ -87,22 +109,53 @@ let cachedPool: Pool | null = null;
 let cachedPoolUrl: string | null = null;
 let migrationPromise: Promise<void> | null = null;
 
+export function verifyAppliedMigrationChecksums(
+  migrations: Array<{ version: string; checksum: string }>,
+  applied: Map<string, string | null>
+): { missing: string[] } {
+  const missing: string[] = [];
+  for (const mig of migrations) {
+    if (!applied.has(mig.version)) {
+      missing.push(mig.version);
+      continue;
+    }
+    const storedChecksum = applied.get(mig.version);
+    if (storedChecksum && storedChecksum !== mig.checksum) {
+      throw new MigrationChecksumMismatchError(mig.version, storedChecksum, mig.checksum);
+    }
+  }
+  return { missing };
+}
+
 async function runPostgresMigrations(pool: Pool, forceCheck = false): Promise<void> {
   const migrations = loadMigrationFiles();
+  const env = getEnv();
+  const allowRuntimeDdl =
+    forceCheck ||
+    (env.APP_ENV !== "production" && process.env.SKIP_RUNTIME_MIGRATIONS !== "true");
 
-  // Fast-path check avoids acquiring DDL advisory locks on warm serverless cold starts
+  // Fast-path check verifies both presence AND checksums without acquiring DDL advisory locks
   if (!forceCheck) {
     try {
       const existing = await pool.query<{ version: string; checksum: string | null }>(
         "SELECT version, checksum FROM schema_migrations"
       );
       const applied = new Map(existing.rows.map((r) => [String(r.version), r.checksum]));
-      const allApplied = migrations.every((m) => applied.has(m.version));
-      if (allApplied) {
+      const { missing } = verifyAppliedMigrationChecksums(migrations, applied);
+      if (missing.length === 0) {
         return;
       }
-    } catch {
-      // Table may not exist yet — proceed into locked migration path
+      if (!allowRuntimeDdl) {
+        throw new PendingMigrationsError(missing);
+      }
+    } catch (err) {
+      if (err instanceof MigrationChecksumMismatchError || err instanceof PendingMigrationsError) {
+        throw err;
+      }
+      if (!allowRuntimeDdl) {
+        throw new PendingMigrationsError(migrations.map((m) => m.version));
+      }
+      // Table may not exist yet in dev/staging — proceed into locked migration path
     }
   }
 
@@ -125,6 +178,7 @@ async function runPostgresMigrations(pool: Pool, forceCheck = false): Promise<vo
       "SELECT version, checksum FROM schema_migrations"
     );
     const existingMap = new Map(existingRes.rows.map((r) => [String(r.version), r.checksum]));
+    verifyAppliedMigrationChecksums(migrations, existingMap);
     const now = new Date().toISOString();
 
     for (const mig of migrations) {

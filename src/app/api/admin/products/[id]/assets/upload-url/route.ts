@@ -8,8 +8,8 @@ import {
   createUploadIntent,
   getProductById,
 } from "@/lib/db/repository";
-import { getEnv, isS3StorageConfigured, isVercelBlobConfigured } from "@/lib/env";
-import { sanitizeOriginalFilename } from "@/lib/pdf/validate";
+import { getEnv, HARD_MAX_PDF_UPLOAD_MB, isS3StorageConfigured, isVercelBlobConfigured } from "@/lib/env";
+import { sanitizeOriginalFilename, toCustomerFriendlyBlobName } from "@/lib/pdf/validate";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getPrivateStorage } from "@/lib/storage/private-storage";
 
@@ -73,11 +73,12 @@ export async function POST(
   }
 
   const env = getEnv();
-  const maxBytes = env.MAX_PDF_UPLOAD_MB * 1024 * 1024;
+  const effectiveMaxMb = Math.min(env.MAX_PDF_UPLOAD_MB, HARD_MAX_PDF_UPLOAD_MB);
+  const maxBytes = effectiveMaxMb * 1024 * 1024;
   if (parsed.data.sizeBytes > maxBytes) {
     return NextResponse.json(
       {
-        error: `This PDF (${(parsed.data.sizeBytes / (1024 * 1024)).toFixed(1)} MB) exceeds the configured ${env.MAX_PDF_UPLOAD_MB} MB upload limit. Your current active book was not changed.`,
+        error: `This PDF (${(parsed.data.sizeBytes / (1024 * 1024)).toFixed(1)} MB) exceeds the hard ${effectiveMaxMb} MB upload limit. Your current active book was not changed.`,
         code: "FILE_TOO_LARGE",
         diagnosticId: diagId,
       },
@@ -100,7 +101,8 @@ export async function POST(
   // issue a narrowly scoped short-lived presigned PUT URL so large PDFs upload directly.
   if (isVercelBlobConfigured(env) || isS3StorageConfigured(env)) {
     const storage = getPrivateStorage();
-    const storageKey = storage.generateKey(product.slug, "pdf", safeName);
+    const customerBlobName = toCustomerFriendlyBlobName(safeName, product.slug);
+    const storageKey = storage.generateKey(product.slug, "pdf", customerBlobName);
     if (storage.createPresignedPutUrl) {
       const expiresIn = 600;
       const uploadUrl = await storage.createPresignedPutUrl(

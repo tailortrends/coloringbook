@@ -1,18 +1,27 @@
 import type Stripe from "stripe";
 import {
   claimWebhookEvent,
+  createOperationalAlert,
   finalizeWebhookEvent,
   getOrderById,
   getOrderByPaymentIntentId,
   getOrderBySessionId,
   getStoreSettings,
+  recordStripePaymentEvent,
   revokeEntitlementsForOrder,
   updateOrderStatus,
 } from "@/lib/db/repository";
 import { reconcileCheckoutSessionObject } from "@/lib/stripe/reconcile";
 
 export interface WebhookProcessResult {
-  status: "processed" | "duplicate" | "in_progress" | "ignored" | "failed";
+  status:
+    | "processed"
+    | "duplicate"
+    | "in_progress"
+    | "lease_lost"
+    | "ignored"
+    | "failed"
+    | "permanent_failed";
   eventType: string;
   eventId: string;
   message: string;
@@ -23,19 +32,24 @@ function getPaymentIntentId(value: string | Stripe.PaymentIntent | null | undefi
   return typeof value === "string" ? value : value.id;
 }
 
+function getChargeId(value: string | Stripe.Charge | null | undefined): string | null {
+  if (!value) return null;
+  return typeof value === "string" ? value : value.id;
+}
+
 export async function processStripeWebhookEvent(
   event: Stripe.Event,
   options?: { staleLeaseMs?: number }
 ): Promise<WebhookProcessResult> {
-  // Atomic claim (F-02): allows retry after 'failed' or stale 'processing' lease,
-  // while deduplicating 'processed'/'ignored' and flagging concurrent 'in_progress' claims.
+  // Fenced atomic claim (N-2, N-6): returns a unique leaseToken or explicit status.
+  // Non-constraint DB errors propagate cleanly to the route (HTTP 503).
   const claim = await claimWebhookEvent({
     eventId: event.id,
     eventType: event.type,
     staleLeaseMs: options?.staleLeaseMs,
   });
 
-  if (claim === "duplicate") {
+  if (claim.outcome === "duplicate") {
     return {
       status: "duplicate",
       eventType: event.type,
@@ -43,7 +57,15 @@ export async function processStripeWebhookEvent(
       message: "Webhook event already processed.",
     };
   }
-  if (claim === "in_progress") {
+  if (claim.outcome === "permanent_failed") {
+    return {
+      status: "permanent_failed",
+      eventType: event.type,
+      eventId: event.id,
+      message: "Webhook event previously failed permanently and requires manual review.",
+    };
+  }
+  if (claim.outcome === "in_progress") {
     return {
       status: "in_progress",
       eventType: event.type,
@@ -51,6 +73,34 @@ export async function processStripeWebhookEvent(
       message: "Webhook event is currently being processed by another worker.",
     };
   }
+
+  const { leaseToken } = claim;
+  const finish = async (
+    processingStatus: "processed" | "ignored" | "failed" | "permanent_failed",
+    message: string,
+    failureReason?: string | null
+  ): Promise<WebhookProcessResult> => {
+    const fin = await finalizeWebhookEvent({
+      eventId: event.id,
+      leaseToken,
+      processingStatus,
+      failureReason,
+    });
+    if (!fin.updated) {
+      return {
+        status: "lease_lost",
+        eventType: event.type,
+        eventId: event.id,
+        message: "Webhook lease was lost to another worker before finalization.",
+      };
+    }
+    return {
+      status: processingStatus,
+      eventType: event.type,
+      eventId: event.id,
+      message,
+    };
+  };
 
   const settings = await getStoreSettings();
 
@@ -62,44 +112,35 @@ export async function processStripeWebhookEvent(
         const session = event.data.object as Stripe.Checkout.Session;
         const result = await reconcileCheckoutSessionObject(session, "webhook");
 
-        if (result.outcome === "mismatch" || result.outcome === "missing_asset") {
-          await finalizeWebhookEvent({
-            eventId: event.id,
-            processingStatus: "failed",
-            failureReason: result.message,
-          });
-          return {
-            status: "failed",
-            eventType: event.type,
-            eventId: event.id,
+        // N-8: Permanent mismatches (amount, currency, livemode) must NOT retry endlessly.
+        if (result.outcome === "mismatch") {
+          await createOperationalAlert({
+            category: "webhook_permanent_mismatch",
+            severity: "critical",
+            sourceId: event.id,
             message: result.message,
-          };
+            detail: { eventType: event.type, orderId: result.order?.id ?? null },
+          }).catch(() => {});
+          return finish("permanent_failed", result.message, result.message);
+        }
+
+        // Missing asset is operational/retryable until owner attaches/activates a ready asset.
+        if (result.outcome === "missing_asset") {
+          await createOperationalAlert({
+            category: "fulfillment_missing_asset",
+            severity: "high",
+            sourceId: event.id,
+            message: result.message,
+            detail: { eventType: event.type, orderId: result.order?.id ?? null },
+          }).catch(() => {});
+          return finish("failed", result.message, result.message);
         }
 
         if (result.outcome === "not_found" || result.outcome === "still_pending") {
-          await finalizeWebhookEvent({
-            eventId: event.id,
-            processingStatus: "ignored",
-            failureReason: result.message,
-          });
-          return {
-            status: "ignored",
-            eventType: event.type,
-            eventId: event.id,
-            message: result.message,
-          };
+          return finish("ignored", result.message, result.message);
         }
 
-        await finalizeWebhookEvent({
-          eventId: event.id,
-          processingStatus: "processed",
-        });
-        return {
-          status: "processed",
-          eventType: event.type,
-          eventId: event.id,
-          message: result.message,
-        };
+        return finish("processed", result.message);
       }
 
       case "checkout.session.async_payment_failed": {
@@ -111,16 +152,7 @@ export async function processStripeWebhookEvent(
         if (order && order.paymentStatus === "pending") {
           await updateOrderStatus(order.id, { paymentStatus: "payment_failed" });
         }
-        await finalizeWebhookEvent({
-          eventId: event.id,
-          processingStatus: "processed",
-        });
-        return {
-          status: "processed",
-          eventType: event.type,
-          eventId: event.id,
-          message: "Async payment failure recorded.",
-        };
+        return finish("processed", "Async payment failure recorded.");
       }
 
       case "payment_intent.payment_failed": {
@@ -129,23 +161,33 @@ export async function processStripeWebhookEvent(
         if (order && order.paymentStatus === "pending") {
           await updateOrderStatus(order.id, { paymentStatus: "payment_failed" });
         }
-        await finalizeWebhookEvent({
-          eventId: event.id,
-          processingStatus: "processed",
-        });
-        return {
-          status: "processed",
-          eventType: event.type,
-          eventId: event.id,
-          message: "Payment failure recorded.",
-        };
+        return finish("processed", "Payment failure recorded.");
       }
 
       case "charge.refunded": {
         const charge = event.data.object as Stripe.Charge;
         const piId = getPaymentIntentId(charge.payment_intent);
+        const amount = typeof charge.amount === "number" ? charge.amount : 0;
+        const refundedAmount = typeof charge.amount_refunded === "number" ? charge.amount_refunded : 0;
+        const isFullRefund = Boolean(charge.refunded) || (amount > 0 && refundedAmount >= amount);
+        const outcome = isFullRefund ? "full_refund" : "partial_refund";
+
+        // N-4: Persist durable refund fact even if fulfillment has NOT arrived yet.
+        if (piId) {
+          await recordStripePaymentEvent({
+            eventId: event.id,
+            stripePaymentIntentId: piId,
+            stripeChargeId: charge.id,
+            eventType: event.type,
+            outcome,
+            amountCents: refundedAmount,
+            currency: charge.currency || null,
+            rawStatus: charge.status || null,
+          });
+        }
+
         const order = piId ? await getOrderByPaymentIntentId(piId) : null;
-        if (order && charge.refunded) {
+        if (isFullRefund && order) {
           await updateOrderStatus(order.id, {
             paymentStatus: "refunded",
             fulfillmentStatus: settings.refundRevokesAccess ? "revoked" : order.fulfillmentStatus,
@@ -154,25 +196,42 @@ export async function processStripeWebhookEvent(
           if (settings.refundRevokesAccess) {
             await revokeEntitlementsForOrder(order.id);
           }
+        } else if (!isFullRefund) {
+          // Policy: partial refunds are recorded + alerted for owner review; do not auto-revoke
+          // until owner decides partial-refund policy.
+          await createOperationalAlert({
+            category: "partial_refund",
+            severity: "warning",
+            sourceId: event.id,
+            message: `Partial refund (${refundedAmount} of ${amount} ${String(charge.currency || "").toUpperCase()}) recorded for manual review.`,
+            detail: { paymentIntentId: piId, orderId: order?.id ?? null },
+          }).catch(() => {});
         }
-        await finalizeWebhookEvent({
-          eventId: event.id,
-          processingStatus: "processed",
-        });
-        return {
-          status: "processed",
-          eventType: event.type,
-          eventId: event.id,
-          message: "Refund recorded.",
-        };
+        return finish(
+          "processed",
+          isFullRefund ? "Full refund recorded." : "Partial refund recorded for owner review."
+        );
       }
 
       case "charge.dispute.created": {
         const dispute = event.data.object as Stripe.Dispute;
         const piId = getPaymentIntentId(dispute.payment_intent);
+
+        if (piId) {
+          await recordStripePaymentEvent({
+            eventId: event.id,
+            stripePaymentIntentId: piId,
+            stripeChargeId: getChargeId(dispute.charge),
+            eventType: event.type,
+            outcome: "dispute_opened",
+            amountCents: typeof dispute.amount === "number" ? dispute.amount : null,
+            currency: dispute.currency || null,
+            rawStatus: dispute.status || null,
+          });
+        }
+
         const order = piId ? await getOrderByPaymentIntentId(piId) : null;
         if (order) {
-          // Policy: mirror refundRevokesAccess setting during active disputes
           await updateOrderStatus(order.id, {
             paymentStatus: "disputed",
             fulfillmentStatus: settings.refundRevokesAccess ? "revoked" : order.fulfillmentStatus,
@@ -181,43 +240,66 @@ export async function processStripeWebhookEvent(
             await revokeEntitlementsForOrder(order.id);
           }
         }
-        await finalizeWebhookEvent({
-          eventId: event.id,
-          processingStatus: "processed",
-        });
-        return {
-          status: "processed",
-          eventType: event.type,
-          eventId: event.id,
-          message: "Dispute recorded.",
-        };
+        await createOperationalAlert({
+          category: "dispute_opened",
+          severity: "high",
+          sourceId: event.id,
+          message: "Stripe dispute opened. Download access revoked per policy.",
+          detail: { paymentIntentId: piId, orderId: order?.id ?? null, status: dispute.status },
+        }).catch(() => {});
+        return finish("processed", "Dispute recorded.");
+      }
+
+      case "charge.dispute.closed": {
+        const dispute = event.data.object as Stripe.Dispute;
+        const piId = getPaymentIntentId(dispute.payment_intent);
+        const status = String(dispute.status || "").toLowerCase();
+        const outcome =
+          status === "won"
+            ? "dispute_won"
+            : status === "lost"
+              ? "dispute_lost"
+              : "dispute_closed";
+
+        if (piId) {
+          await recordStripePaymentEvent({
+            eventId: event.id,
+            stripePaymentIntentId: piId,
+            stripeChargeId: getChargeId(dispute.charge),
+            eventType: event.type,
+            outcome,
+            amountCents: typeof dispute.amount === "number" ? dispute.amount : null,
+            currency: dispute.currency || null,
+            rawStatus: status || null,
+          });
+        }
+
+        const order = piId ? await getOrderByPaymentIntentId(piId) : null;
+        // Policy: lost disputes stay revoked; won/closed disputes do NOT silently auto-regrant
+        // access — raise an owner alert for explicit review & reissue if appropriate.
+        if (status === "lost" && order && settings.refundRevokesAccess) {
+          await updateOrderStatus(order.id, {
+            paymentStatus: "disputed",
+            fulfillmentStatus: "revoked",
+          });
+          await revokeEntitlementsForOrder(order.id);
+        }
+        await createOperationalAlert({
+          category: "dispute_closed",
+          severity: status === "won" ? "info" : "high",
+          sourceId: event.id,
+          message: `Stripe dispute closed (${status || "unknown"}). Manual review required before changing customer access.`,
+          detail: { paymentIntentId: piId, orderId: order?.id ?? null, status },
+        }).catch(() => {});
+        return finish("processed", `Dispute closed (${status || "unknown"}) recorded.`);
       }
 
       default: {
-        await finalizeWebhookEvent({
-          eventId: event.id,
-          processingStatus: "ignored",
-        });
-        return {
-          status: "ignored",
-          eventType: event.type,
-          eventId: event.id,
-          message: `Unhandled event type: ${event.type}`,
-        };
+        return finish("ignored", `Unhandled event type: ${event.type}`);
       }
     }
   } catch (err: unknown) {
     const reason = err instanceof Error ? err.message.slice(0, 200) : "Unexpected webhook error";
-    await finalizeWebhookEvent({
-      eventId: event.id,
-      processingStatus: "failed",
-      failureReason: reason,
-    });
-    return {
-      status: "failed",
-      eventType: event.type,
-      eventId: event.id,
-      message: reason,
-    };
+    return finish("failed", reason, reason);
   }
 }

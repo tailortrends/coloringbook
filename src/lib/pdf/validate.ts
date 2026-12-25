@@ -1,6 +1,7 @@
+import crypto from "node:crypto";
 import { PDFDocument } from "pdf-lib";
 import { sha256Hex } from "@/lib/crypto";
-import { getEnv } from "@/lib/env";
+import { getEnv, HARD_MAX_PDF_UPLOAD_MB } from "@/lib/env";
 
 export type PdfValidationCode =
   | "EMPTY_FILE"
@@ -12,7 +13,73 @@ export type PdfValidationCode =
   | "ZERO_PAGES";
 
 export function getMaxPdfSizeBytes(): number {
-  return getEnv().MAX_PDF_UPLOAD_MB * 1024 * 1024;
+  const effectiveMb = Math.min(getEnv().MAX_PDF_UPLOAD_MB, HARD_MAX_PDF_UPLOAD_MB);
+  return effectiveMb * 1024 * 1024;
+}
+
+/**
+ * Incrementally streams a PDF to enforce the hard size cap, verify the %PDF- header,
+ * and compute SHA-256 without doubling peak memory allocation prior to parsing.
+ */
+export async function readAndVerifyPdfStream(
+  stream: ReadableStream<Uint8Array>,
+  maxBytes = getMaxPdfSizeBytes()
+): Promise<{ sizeBytes: number; checksum: string; chunks: Uint8Array[] }> {
+  const reader = stream.getReader();
+  const hash = crypto.createHash("sha256");
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let headerChecked = false;
+  let headerBuf = Buffer.alloc(0);
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel("PDF exceeds maximum allowed size").catch(() => {});
+        throw new PdfValidationError(
+          `This PDF exceeds the hard ${(maxBytes / (1024 * 1024)).toFixed(0)} MB upload limit.`,
+          "FILE_TOO_LARGE"
+        );
+      }
+
+      if (!headerChecked) {
+        headerBuf = Buffer.concat([headerBuf, Buffer.from(value)]);
+        if (headerBuf.length >= 5) {
+          if (headerBuf.subarray(0, 5).toString("ascii") !== "%PDF-") {
+            await reader.cancel("Invalid PDF header").catch(() => {});
+            throw new PdfValidationError(
+              "The selected file is not a valid PDF document (invalid file signature).",
+              "INVALID_SIGNATURE"
+            );
+          }
+          headerChecked = true;
+          headerBuf = Buffer.alloc(0);
+        }
+      }
+
+      hash.update(value);
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (total === 0) {
+    throw new PdfValidationError("Uploaded PDF file is empty.", "EMPTY_FILE");
+  }
+  if (!headerChecked) {
+    throw new PdfValidationError(
+      "The selected file is not a valid PDF document (truncated header).",
+      "INVALID_SIGNATURE"
+    );
+  }
+
+  return { sizeBytes: total, checksum: hash.digest("hex"), chunks };
 }
 
 export interface ValidatedPdfMetadata {
@@ -39,6 +106,25 @@ export function sanitizeOriginalFilename(filename: string): string {
   const base = filename.split(/[/\\]/).pop() || "coloring-book.pdf";
   const cleaned = base.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
   return cleaned.toLowerCase().endsWith(".pdf") ? cleaned : `${cleaned}.pdf`;
+}
+
+/**
+ * Strips internal staging/version markers (e.g. -CANDIDATE, _draft, -v2) so Vercel Private Blob's
+ * pathname basename — which customers see on download — stays clean and customer-facing.
+ */
+export function toCustomerFriendlyBlobName(filename: string, productSlug = "coloring-book"): string {
+  const safe = sanitizeOriginalFilename(filename);
+  const withoutExt = safe.replace(/\.pdf$/i, "");
+  const cleaned = withoutExt
+    .replace(/((^|[-_]+)(candidate|draft|staging|temp|tmp|copy|final|test|v\d+))+$/gi, "")
+    .replace(/[-_]+candidate[-_]+/gi, "-")
+    .replace(/[^a-zA-Z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  if (!cleaned) {
+    return `${productSlug}-digital-edition.pdf`;
+  }
+  return `${cleaned}.pdf`;
 }
 
 export async function validatePdfBuffer(

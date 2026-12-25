@@ -8,15 +8,13 @@ import {
   getOrderBySessionId,
   getProductById,
   getStoreSettings,
-  hasSuccessfulEmailDelivery,
-  recordEmailDelivery,
   updateOrderStatus,
 } from "@/lib/db/repository";
 import {
   renderOwnerOrderEmail,
   renderPurchaseEmail,
-  sendTransactionalEmail,
 } from "@/lib/email/mailer";
+import { drainEmailOutbox } from "@/lib/email/outbox";
 import { getStripeClient } from "@/lib/stripe/client";
 import type { OrderRecord } from "@/lib/types";
 
@@ -121,9 +119,52 @@ export async function reconcileCheckoutSessionObject(
   }
 
   const asset = await getActiveDigitalAssetForProduct(order.productId);
+  const env = getEnv();
+  const settings = await getStoreSettings();
+  const product = await getProductById(order.productId);
+  const productTitle = product?.title || "Space Explorers: The Great Cosmic Adventure";
   const customerEmail =
     session.customer_details?.email || session.customer_email || order.customerEmail;
   const paymentIntentId = extractPaymentIntentId(session.payment_intent);
+
+  const outboxEmails: NonNullable<Parameters<typeof fulfillOrderAtomically>[0]["outboxEmails"]> = [];
+  if (customerEmail) {
+    outboxEmails.push({
+      idempotencyKey: `${order.id}:purchase_confirmation`,
+      emailType: "purchase_confirmation",
+      recipient: customerEmail,
+      subject: "Your Space Explorers Coloring Book Is Ready!",
+      payloadBuilder: (rawToken, orderNumber) => {
+        const tpl = renderPurchaseEmail({
+          productTitle,
+          orderNumber,
+          downloadPageUrl: `${env.PUBLIC_APP_URL}/download/${rawToken}`,
+          supportEmail: settings.supportEmail,
+          expiryDays: settings.downloadExpiryDays,
+          maxDownloads: settings.maxDownloads,
+        });
+        return { html: tpl.html, text: tpl.text };
+      },
+    });
+  }
+  if (env.OWNER_NOTIFICATION_EMAIL) {
+    outboxEmails.push({
+      idempotencyKey: `${order.id}:owner_notification`,
+      emailType: "owner_notification",
+      recipient: env.OWNER_NOTIFICATION_EMAIL,
+      subject: `${order.environment === "test" ? "[TEST] " : ""}New Order ${order.orderNumber} (${formatUsd(paidAmountTotal)})`,
+      payloadBuilder: (_rawToken, orderNumber) => {
+        const tpl = renderOwnerOrderEmail({
+          orderNumber,
+          productTitle,
+          amountFormatted: formatUsd(paidAmountTotal),
+          environment: order.environment,
+          supportEmail: settings.supportEmail,
+        });
+        return { html: tpl.html, text: tpl.text };
+      },
+    });
+  }
 
   const fulfilled = await fulfillOrderAtomically({
     orderId: order.id,
@@ -132,6 +173,7 @@ export async function reconcileCheckoutSessionObject(
     amountTax: paidTax,
     amountTotal: paidAmountTotal,
     digitalAssetId: asset?.id ?? null,
+    outboxEmails,
   });
 
   if (fulfilled.outcome === "not_found" || !fulfilled.order) {
@@ -154,64 +196,16 @@ export async function reconcileCheckoutSessionObject(
     };
   }
 
+  // Best-effort immediate drain of the durable outbox; crashes or provider outages
+  // are safely retried with bounded exponential backoff on the next drain cycle.
   if (fulfilled.rawToken) {
-    const env = getEnv();
-    const settings = await getStoreSettings();
-    const product = await getProductById(fulfilled.order.productId);
-    const productTitle = product?.title || "Space Explorers: The Great Cosmic Adventure";
-    const downloadPageUrl = `${env.PUBLIC_APP_URL}/download/${fulfilled.rawToken}`;
-
-    if (customerEmail && !(await hasSuccessfulEmailDelivery(fulfilled.order.id, "purchase_confirmation"))) {
-      try {
-        const tpl = renderPurchaseEmail({
-          productTitle,
-          orderNumber: fulfilled.order.orderNumber,
-          downloadPageUrl,
-          supportEmail: settings.supportEmail,
-          expiryDays: settings.downloadExpiryDays,
-          maxDownloads: settings.maxDownloads,
-        });
-        await sendTransactionalEmail({
-          orderId: fulfilled.order.id,
-          emailType: "purchase_confirmation",
-          to: customerEmail,
-          ...tpl,
-        });
-      } catch (err: unknown) {
-        await recordEmailDelivery({
-          orderId: fulfilled.order.id,
-          emailType: "purchase_confirmation",
-          recipient: customerEmail,
-          deliveryStatus: "failed",
-          failureReason: err instanceof Error ? err.message.slice(0, 180) : "Email dispatch threw",
-        });
-      }
-    }
-
-    if (
-      env.OWNER_NOTIFICATION_EMAIL &&
-      !(await hasSuccessfulEmailDelivery(fulfilled.order.id, "owner_notification"))
-    ) {
-      try {
-        const ownerTpl = renderOwnerOrderEmail({
-          orderNumber: fulfilled.order.orderNumber,
-          productTitle,
-          amountFormatted: formatUsd(paidAmountTotal),
-          environment: fulfilled.order.environment,
-          supportEmail: settings.supportEmail,
-        });
-        await sendTransactionalEmail({
-          orderId: fulfilled.order.id,
-          emailType: "owner_notification",
-          to: env.OWNER_NOTIFICATION_EMAIL,
-          ...ownerTpl,
-        });
-      } catch (err: unknown) {
-        console.warn(
-          `[reconcile:${source}] Owner notification failed:`,
-          err instanceof Error ? err.message : "unknown"
-        );
-      }
+    try {
+      await drainEmailOutbox({ limit: 5 });
+    } catch (err: unknown) {
+      console.warn(
+        `[reconcile:${source}] Outbox drain deferred:`,
+        err instanceof Error ? err.message : "unknown"
+      );
     }
   }
 

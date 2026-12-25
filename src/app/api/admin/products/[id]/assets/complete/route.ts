@@ -5,13 +5,19 @@ import { requireAdmin } from "@/lib/auth/session";
 import {
   claimUploadIntentForProcessing,
   createDigitalAsset,
+  enqueueStorageDeletion,
   getDigitalAssetByStorageKey,
   getProductById,
+  isStorageKeyProtected,
+  markStorageDeletionResult,
   markUploadIntentFailed,
   recordAdminAuditLog,
+  UploadLeaseLostError,
 } from "@/lib/db/repository";
 import {
+  getMaxPdfSizeBytes,
   PdfValidationError,
+  readAndVerifyPdfStream,
   validatePdfBuffer,
 } from "@/lib/pdf/validate";
 import { getPrivateStorage } from "@/lib/storage/private-storage";
@@ -107,7 +113,6 @@ export async function POST(
     );
   }
   if (claim.outcome === "already_completed") {
-    // Idempotent replay after lost client response
     return NextResponse.json(
       {
         asset: claim.asset,
@@ -119,9 +124,15 @@ export async function POST(
     );
   }
 
-  const { intent } = claim;
+  const { intent, leaseToken } = claim;
   if (!intent.storageKey.startsWith(`${product.slug}/`)) {
-    await markUploadIntentFailed(intent.id, `${diagId}: INVALID_KEY`);
+    const failed = await markUploadIntentFailed(intent.id, `${diagId}: INVALID_KEY`, leaseToken);
+    if (!failed.updated) {
+      return NextResponse.json(
+        { error: "Upload lease lost to another worker.", code: "LEASE_LOST", diagnosticId: diagId },
+        { status: 409 }
+      );
+    }
     return NextResponse.json(
       { error: "Invalid storage key prefix for this product.", code: "INVALID_KEY", diagnosticId: diagId },
       { status: 400 }
@@ -129,16 +140,42 @@ export async function POST(
   }
 
   const storage = getPrivateStorage();
-  const safeDeleteIfUnregistered = async (key: string) => {
-    const registered = await getDigitalAssetByStorageKey(key).catch(() => null);
-    if (!registered) {
-      await storage.delete(key).catch(() => {});
+  const maxBytes = getMaxPdfSizeBytes();
+
+  // Durable deletion helper (N-3): only enqueue/delete AFTER this worker still owns the lease,
+  // and always re-check that no digital_assets row or active upload intent protects the key.
+  const enqueueAndAttemptDelete = async (key: string, reason: string) => {
+    const del = await enqueueStorageDeletion({
+      storageProvider: storage.name,
+      storageKey: key,
+      reason,
+    });
+    const protectedKey = await isStorageKeyProtected(key).catch(() => true);
+    if (protectedKey) {
+      await markStorageDeletionResult({ id: del.id, status: "skipped_registered" }).catch(() => {});
+      return;
+    }
+    try {
+      await storage.delete(key);
+      await markStorageDeletionResult({ id: del.id, status: "completed" });
+    } catch (err) {
+      await markStorageDeletionResult({
+        id: del.id,
+        status: "failed",
+        error: err instanceof Error ? err.message : "Delete failed",
+      }).catch(() => {});
     }
   };
 
   const headMeta = await storage.headObject(intent.storageKey);
   if (!headMeta.exists) {
-    await markUploadIntentFailed(intent.id, `${diagId}: OBJECT_MISSING`);
+    const failed = await markUploadIntentFailed(intent.id, `${diagId}: OBJECT_MISSING`, leaseToken);
+    if (!failed.updated) {
+      return NextResponse.json(
+        { error: "Upload lease lost to another worker.", code: "LEASE_LOST", diagnosticId: diagId },
+        { status: 409 }
+      );
+    }
     return NextResponse.json(
       {
         error: "The uploaded object could not be found in private storage. Please retry the upload.",
@@ -149,12 +186,54 @@ export async function POST(
     );
   }
 
-  if (
-    headMeta.sizeBytes !== null &&
-    headMeta.sizeBytes !== intent.expectedSizeBytes
-  ) {
-    await safeDeleteIfUnregistered(intent.storageKey);
-    await markUploadIntentFailed(intent.id, `${diagId}: SIZE_MISMATCH`);
+  // N-5: Fail closed if storage HEAD does not return a verifiable byte size.
+  if (headMeta.sizeBytes === null || !Number.isFinite(headMeta.sizeBytes)) {
+    const failed = await markUploadIntentFailed(intent.id, `${diagId}: SIZE_UNVERIFIABLE`, leaseToken);
+    if (!failed.updated) {
+      return NextResponse.json(
+        { error: "Upload lease lost to another worker.", code: "LEASE_LOST", diagnosticId: diagId },
+        { status: 409 }
+      );
+    }
+    await enqueueAndAttemptDelete(intent.storageKey, `${diagId}: SIZE_UNVERIFIABLE`);
+    return NextResponse.json(
+      {
+        error: "Could not verify the uploaded object size in private storage. Please retry.",
+        code: "SIZE_UNVERIFIABLE",
+        diagnosticId: diagId,
+      },
+      { status: 400 }
+    );
+  }
+
+  if (headMeta.sizeBytes > maxBytes) {
+    const failed = await markUploadIntentFailed(intent.id, `${diagId}: FILE_TOO_LARGE`, leaseToken);
+    if (!failed.updated) {
+      return NextResponse.json(
+        { error: "Upload lease lost to another worker.", code: "LEASE_LOST", diagnosticId: diagId },
+        { status: 409 }
+      );
+    }
+    await enqueueAndAttemptDelete(intent.storageKey, `${diagId}: FILE_TOO_LARGE`);
+    return NextResponse.json(
+      {
+        error: `Uploaded file (${(headMeta.sizeBytes / (1024 * 1024)).toFixed(1)} MB) exceeds the hard ${Math.round(maxBytes / (1024 * 1024))} MB limit.`,
+        code: "FILE_TOO_LARGE",
+        diagnosticId: diagId,
+      },
+      { status: 413 }
+    );
+  }
+
+  if (headMeta.sizeBytes !== intent.expectedSizeBytes) {
+    const failed = await markUploadIntentFailed(intent.id, `${diagId}: SIZE_MISMATCH`, leaseToken);
+    if (!failed.updated) {
+      return NextResponse.json(
+        { error: "Upload lease lost to another worker.", code: "LEASE_LOST", diagnosticId: diagId },
+        { status: 409 }
+      );
+    }
+    await enqueueAndAttemptDelete(intent.storageKey, `${diagId}: SIZE_MISMATCH`);
     await recordAdminAuditLog({
       actorEmail: auth.email,
       action: "asset.upload_complete",
@@ -166,7 +245,7 @@ export async function POST(
     return NextResponse.json(
       {
         error:
-          "Uploaded file size did not match expected size. The incomplete object was removed and your active book was not changed.",
+          "Uploaded file size did not match expected size. The incomplete object was queued for removal and your active book was not changed.",
         code: "SIZE_MISMATCH",
         diagnosticId: diagId,
       },
@@ -175,10 +254,39 @@ export async function POST(
   }
 
   let buf: Buffer;
+  let precomputedChecksum: string | null = null;
   try {
-    buf = await storage.getBuffer(intent.storageKey);
-  } catch {
-    await markUploadIntentFailed(intent.id, `${diagId}: STORAGE_READ_FAILED`);
+    if (storage.getStream) {
+      const stream = await storage.getStream(intent.storageKey);
+      if (!stream) throw new Error("Empty object stream");
+      const streamed = await readAndVerifyPdfStream(stream, maxBytes);
+      precomputedChecksum = streamed.checksum;
+      buf = Buffer.concat(streamed.chunks.map((c) => Buffer.from(c)));
+    } else {
+      buf = await storage.getBuffer(intent.storageKey);
+    }
+  } catch (err: unknown) {
+    if (err instanceof PdfValidationError) {
+      const failed = await markUploadIntentFailed(intent.id, `${diagId}: ${err.code}`, leaseToken);
+      if (!failed.updated) {
+        return NextResponse.json(
+          { error: "Upload lease lost to another worker.", code: "LEASE_LOST", diagnosticId: diagId },
+          { status: 409 }
+        );
+      }
+      await enqueueAndAttemptDelete(intent.storageKey, `${diagId}: ${err.code}`);
+      return NextResponse.json(
+        { error: err.message, code: err.code, diagnosticId: diagId },
+        { status: err.code === "FILE_TOO_LARGE" ? 413 : 400 }
+      );
+    }
+    const failed = await markUploadIntentFailed(intent.id, `${diagId}: STORAGE_READ_FAILED`, leaseToken);
+    if (!failed.updated) {
+      return NextResponse.json(
+        { error: "Upload lease lost to another worker.", code: "LEASE_LOST", diagnosticId: diagId },
+        { status: 409 }
+      );
+    }
     return NextResponse.json(
       {
         error: "Could not read the uploaded object for verification.",
@@ -192,14 +300,23 @@ export async function POST(
   let meta;
   try {
     meta = await validatePdfBuffer(buf, "application/pdf");
+    if (precomputedChecksum && precomputedChecksum !== meta.checksum) {
+      throw new PdfValidationError("Stream checksum mismatch during validation.", "CORRUPT_PDF");
+    }
   } catch (err: unknown) {
-    await safeDeleteIfUnregistered(intent.storageKey);
     const code = err instanceof PdfValidationError ? err.code : "INVALID_PDF";
     const msg =
       err instanceof PdfValidationError
-        ? `${err.message} The invalid object was removed and your active book was not changed.`
+        ? `${err.message} The invalid object was queued for removal and your active book was not changed.`
         : "The uploaded file is not a valid PDF. Your active book was not changed.";
-    await markUploadIntentFailed(intent.id, `${diagId}: ${code}`);
+    const failed = await markUploadIntentFailed(intent.id, `${diagId}: ${code}`, leaseToken);
+    if (!failed.updated) {
+      return NextResponse.json(
+        { error: "Upload lease lost to another worker.", code: "LEASE_LOST", diagnosticId: diagId },
+        { status: 409 }
+      );
+    }
+    await enqueueAndAttemptDelete(intent.storageKey, `${diagId}: ${code}`);
     await recordAdminAuditLog({
       actorEmail: auth.email,
       action: "asset.upload_complete",
@@ -227,6 +344,7 @@ export async function POST(
       isTestEdition: parsed.data.isTestEdition,
       setActive: parsed.data.activateNow,
       uploadIntentId: intent.id,
+      uploadIntentLeaseToken: leaseToken,
     });
 
     await recordAdminAuditLog({
@@ -243,7 +361,16 @@ export async function POST(
       { status: 201, headers: { "Cache-Control": "private, no-store, max-age=0" } }
     );
   } catch (err: unknown) {
-    // Handle rare race where another worker registered the exact key first
+    if (err instanceof UploadLeaseLostError) {
+      return NextResponse.json(
+        {
+          error: "Upload processing lease was lost to another worker. Your object was not deleted.",
+          code: "LEASE_LOST",
+          diagnosticId: diagId,
+        },
+        { status: 409 }
+      );
+    }
     const existing = await getDigitalAssetByStorageKey(intent.storageKey);
     if (existing) {
       return NextResponse.json(
@@ -251,7 +378,7 @@ export async function POST(
         { status: 200, headers: { "Cache-Control": "private, no-store, max-age=0" } }
       );
     }
-    await markUploadIntentFailed(intent.id, `${diagId}: DB_COMMIT_FAILED`);
+    await markUploadIntentFailed(intent.id, `${diagId}: DB_COMMIT_FAILED`, leaseToken);
     return NextResponse.json(
       {
         error: err instanceof Error ? "Could not save validated asset metadata." : "Database error.",

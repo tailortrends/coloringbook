@@ -259,6 +259,13 @@ export class VercelBlobPrivateStorage implements PrivateStorageProvider {
     return presignedUrl;
   }
 
+  /**
+   * Verified @vercel/blob limitation (N-9): PresignGetUrlOptions only honors `validUntil`;
+   * custom Content-Disposition download filenames cannot be overridden on private presigned GET URLs.
+   * Browsers will use the blob pathname basename instead. Therefore, commercial assets uploaded to
+   * Vercel Private Blob should use a clean customer-facing filename (never "-CANDIDATE.pdf").
+   * S3/R2 supports `response-content-disposition` overrides directly.
+   */
   async createPresignedGetUrl(
     key: string,
     _downloadFilename: string,

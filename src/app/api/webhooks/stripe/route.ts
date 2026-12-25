@@ -38,9 +38,21 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid webhook signature." }, { status: 400 });
   }
 
-  const result = await processStripeWebhookEvent(event);
+  let result;
+  try {
+    result = await processStripeWebhookEvent(event);
+  } catch (err: unknown) {
+    console.error(
+      "[webhooks/stripe] Transient database or processing error:",
+      err instanceof Error ? err.message : "unknown"
+    );
+    return NextResponse.json(
+      { received: false, status: "unavailable", message: "Service temporarily unavailable; please retry." },
+      { status: 503 }
+    );
+  }
 
-  if (result.status === "in_progress") {
+  if (result.status === "in_progress" || result.status === "lease_lost") {
     return NextResponse.json(
       { received: false, status: result.status, message: result.message },
       { status: 409 }
@@ -54,6 +66,8 @@ export async function POST(request: Request) {
     );
   }
 
+  // N-8: permanent_failed returns HTTP 200 so Stripe stops retrying for 72h;
+  // an operational_alerts row has already been recorded for owner review.
   return NextResponse.json({
     received: true,
     status: result.status,

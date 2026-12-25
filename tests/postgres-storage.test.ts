@@ -80,6 +80,7 @@ describe("Postgres readiness, placeholders & hardening unit tests", () => {
     expect(csp).toContain("https://blob.vercel-storage.com");
     expect(csp).toContain("https://*.blob.vercel-storage.com");
     expect(csp).toContain("https://api.stripe.com");
+    expect(csp).toContain("object-src 'none'");
     expect(csp).not.toMatch(/connect-src[^;]*\shttps:(\s|;|$)/);
   });
 
@@ -98,22 +99,31 @@ describe("Postgres readiness, placeholders & hardening unit tests", () => {
 
   it("F-02: allows retry after failed webhook and deduplicates processed events", async () => {
     const c1 = await claimWebhookEvent({ eventId: "evt_retry_1", eventType: "checkout.session.completed" });
-    expect(c1).toBe("claimed");
+    expect(c1.outcome).toBe("claimed");
+    if (c1.outcome !== "claimed") return;
     const cConcurrent = await claimWebhookEvent({ eventId: "evt_retry_1", eventType: "checkout.session.completed" });
-    expect(cConcurrent).toBe("in_progress");
+    expect(cConcurrent.outcome).toBe("in_progress");
 
-    await finalizeWebhookEvent({
+    const f1 = await finalizeWebhookEvent({
       eventId: "evt_retry_1",
+      leaseToken: c1.leaseToken,
       processingStatus: "failed",
       failureReason: "transient DB error",
     });
+    expect(f1.updated).toBe(true);
 
     const cRetry = await claimWebhookEvent({ eventId: "evt_retry_1", eventType: "checkout.session.completed" });
-    expect(cRetry).toBe("claimed");
+    expect(cRetry.outcome).toBe("claimed");
+    if (cRetry.outcome !== "claimed") return;
 
-    await finalizeWebhookEvent({ eventId: "evt_retry_1", processingStatus: "processed" });
+    const f2 = await finalizeWebhookEvent({
+      eventId: "evt_retry_1",
+      leaseToken: cRetry.leaseToken,
+      processingStatus: "processed",
+    });
+    expect(f2.updated).toBe(true);
     const cDup = await claimWebhookEvent({ eventId: "evt_retry_1", eventType: "checkout.session.completed" });
-    expect(cDup).toBe("duplicate");
+    expect(cDup.outcome).toBe("duplicate");
   });
 
   it("F-02: retries failed checkout.session.completed event end-to-end when asset is later added", async () => {

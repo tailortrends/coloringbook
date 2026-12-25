@@ -11,19 +11,43 @@ import type {
   DownloadEntitlementRecord,
   DownloadEventRecord,
   EmailDeliveryRecord,
+  EmailOutboxRecord,
   EnrichedOrderSummary,
   EnvironmentMode,
   FulfillmentStatus,
+  OperationalAlertRecord,
   OrderRecord,
   PaymentStatus,
   PreviewImageItem,
   ProductRecord,
   ProductStatus,
   PublicAssetSummary,
+  StorageDeletionRecord,
   StoreSettingsRecord,
+  StripePaymentEventOutcome,
+  StripePaymentEventRecord,
   UploadIntentRecord,
   WebhookEventRecord,
 } from "@/lib/types";
+
+export class UploadLeaseLostError extends Error {
+  constructor(message = "Upload processing lease was lost to another worker.") {
+    super(message);
+    this.name = "UploadLeaseLostError";
+  }
+}
+
+export function isUniqueConstraintError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const code = (err as { code?: unknown }).code;
+  if (code === "23505") return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return (
+    msg.includes("UNIQUE constraint failed") ||
+    msg.includes("PRIMARY KEY constraint failed") ||
+    msg.includes("duplicate key value violates unique constraint")
+  );
+}
 
 export function redactStripeId(value: string | null | undefined): string | null {
   if (!value) return null;
@@ -97,6 +121,8 @@ function mapUploadIntent(row: Record<string, unknown>): UploadIntentRecord {
     diagnosticId: String(row.diagnostic_id),
     failureReason: row.failure_reason ? String(row.failure_reason) : null,
     assetId: row.asset_id ? String(row.asset_id) : null,
+    leaseToken: row.lease_token ? String(row.lease_token) : null,
+    leaseExpiresAt: row.lease_expires_at ? String(row.lease_expires_at) : null,
     expiresAt: String(row.expires_at),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
@@ -327,6 +353,7 @@ export async function createDigitalAsset(input: {
   isTestEdition?: boolean;
   setActive?: boolean;
   uploadIntentId?: string;
+  uploadIntentLeaseToken?: string;
 }): Promise<DigitalAssetRecord> {
   const c = await db();
   const now = new Date().toISOString();
@@ -377,10 +404,22 @@ export async function createDigitalAsset(input: {
     }
 
     if (input.uploadIntentId) {
-      await tx.execute(
-        "UPDATE upload_intents SET status = 'completed', asset_id = ?, updated_at = ? WHERE id = ?",
-        [id, now, input.uploadIntentId]
-      );
+      const upd = input.uploadIntentLeaseToken
+        ? await tx.execute(
+            `UPDATE upload_intents
+             SET status = 'completed', asset_id = ?, lease_token = NULL, lease_expires_at = NULL, updated_at = ?
+             WHERE id = ? AND status = 'processing' AND lease_token = ?`,
+            [id, now, input.uploadIntentId, input.uploadIntentLeaseToken]
+          )
+        : await tx.execute(
+            `UPDATE upload_intents
+             SET status = 'completed', asset_id = ?, lease_token = NULL, lease_expires_at = NULL, updated_at = ?
+             WHERE id = ? AND status != 'completed'`,
+            [id, now, input.uploadIntentId]
+          );
+      if (input.uploadIntentLeaseToken && upd.rowCount !== 1) {
+        throw new UploadLeaseLostError();
+      }
     }
   });
 
@@ -468,13 +507,27 @@ export async function getUploadIntentById(id: string): Promise<UploadIntentRecor
   return row ? mapUploadIntent(row) : null;
 }
 
-export async function markUploadIntentFailed(id: string, reason: string): Promise<void> {
+export async function markUploadIntentFailed(
+  id: string,
+  reason: string,
+  leaseToken?: string
+): Promise<{ updated: boolean }> {
   const c = await db();
-  const res = await c.execute(
-    "UPDATE upload_intents SET status = 'failed', failure_reason = ?, updated_at = ? WHERE id = ? AND status != 'completed'",
-    [reason.slice(0, 300), new Date().toISOString(), id]
-  );
-  void res;
+  const nowIso = new Date().toISOString();
+  const res = leaseToken
+    ? await c.execute(
+        `UPDATE upload_intents
+         SET status = 'failed', failure_reason = ?, lease_token = NULL, lease_expires_at = NULL, updated_at = ?
+         WHERE id = ? AND status = 'processing' AND lease_token = ?`,
+        [reason.slice(0, 300), nowIso, id, leaseToken]
+      )
+    : await c.execute(
+        `UPDATE upload_intents
+         SET status = 'failed', failure_reason = ?, lease_token = NULL, lease_expires_at = NULL, updated_at = ?
+         WHERE id = ? AND status != 'completed'`,
+        [reason.slice(0, 300), nowIso, id]
+      );
+  return { updated: res.rowCount === 1 };
 }
 
 export async function getDigitalAssetByStorageKey(
@@ -490,7 +543,7 @@ export async function getDigitalAssetByStorageKey(
 }
 
 export type ClaimUploadIntentResult =
-  | { outcome: "claimed"; intent: UploadIntentRecord }
+  | { outcome: "claimed"; intent: UploadIntentRecord; leaseToken: string }
   | { outcome: "already_completed"; intent: UploadIntentRecord; asset: DigitalAssetRecord | null }
   | { outcome: "in_progress"; intent: UploadIntentRecord }
   | { outcome: "expired"; intent: UploadIntentRecord }
@@ -498,9 +551,9 @@ export type ClaimUploadIntentResult =
   | { outcome: "forbidden"; reason: string };
 
 /**
- * Atomically claims an upload intent for processing (`pending` -> `processing`),
- * preventing concurrent completion races while allowing stale-lease recovery (5 min)
- * and idempotent replay after a lost client response on completed intents.
+ * Atomically claims an upload intent for processing (`pending` -> `processing`)
+ * with a unique fencing lease token and expiry (default 6 min > 300s function timeout).
+ * Stale workers holding a superseded lease token cannot complete or fail the intent.
  */
 export async function claimUploadIntentForProcessing(input: {
   intentId: string;
@@ -512,7 +565,9 @@ export async function claimUploadIntentForProcessing(input: {
   const c = await db();
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
-  const staleIso = new Date(now - (input.staleLeaseMs ?? 5 * 60_000)).toISOString();
+  const leaseMs = input.staleLeaseMs ?? 6 * 60_000;
+  const leaseExpiresAt = new Date(now + leaseMs).toISOString();
+  const staleIso = new Date(now - leaseMs).toISOString();
 
   return c.transaction(async (tx) => {
     const lockClause = tx.dialect === "postgres" ? " FOR UPDATE" : "";
@@ -538,7 +593,7 @@ export async function claimUploadIntentForProcessing(input: {
     }
     if (intent.status === "expired" || new Date(intent.expiresAt).getTime() <= now) {
       await tx.execute(
-        "UPDATE upload_intents SET status = 'expired', updated_at = ? WHERE id = ? AND status != 'completed'",
+        "UPDATE upload_intents SET status = 'expired', lease_token = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ? AND status != 'completed'",
         [nowIso, intent.id]
       );
       return { outcome: "expired" as const, intent };
@@ -547,21 +602,26 @@ export async function claimUploadIntentForProcessing(input: {
       return { outcome: "forbidden" as const, reason: "Upload intent already failed. Please start a new upload." };
     }
     if (intent.status === "processing") {
+      const leaseExp = row.lease_expires_at ? String(row.lease_expires_at) : null;
       const claimedAt = row.claimed_at ? String(row.claimed_at) : intent.updatedAt;
-      if (claimedAt > staleIso) {
+      const stillActive = leaseExp ? leaseExp > nowIso : claimedAt > staleIso;
+      if (stillActive) {
         return { outcome: "in_progress" as const, intent };
       }
     }
 
+    const leaseToken = crypto.randomUUID();
     await tx.execute(
-      "UPDATE upload_intents SET status = 'processing', claimed_at = ?, updated_at = ? WHERE id = ?",
-      [nowIso, nowIso, intent.id]
+      `UPDATE upload_intents
+       SET status = 'processing', claimed_at = ?, lease_token = ?, lease_expires_at = ?, updated_at = ?
+       WHERE id = ?`,
+      [nowIso, leaseToken, leaseExpiresAt, nowIso, intent.id]
     );
     const updated = await tx.queryOne<Record<string, unknown>>(
       "SELECT * FROM upload_intents WHERE id = ?",
       [intent.id]
     );
-    return { outcome: "claimed" as const, intent: mapUploadIntent(updated!) };
+    return { outcome: "claimed" as const, intent: mapUploadIntent(updated!), leaseToken };
   });
 }
 
@@ -879,6 +939,13 @@ export async function fulfillOrderAtomically(input: {
   amountTax: number;
   amountTotal: number;
   digitalAssetId: string | null;
+  outboxEmails?: Array<{
+    idempotencyKey: string;
+    emailType: EmailOutboxRecord["emailType"];
+    recipient: string;
+    subject: string;
+    payloadBuilder: (rawToken: string, orderNumber: string) => Record<string, unknown>;
+  }>;
 }): Promise<{
   order: OrderRecord | null;
   outcome: "fulfilled" | "already_paid" | "terminal_protected" | "missing_asset" | "not_found";
@@ -905,16 +972,76 @@ export async function fulfillOrderAtomically(input: {
       return { order: current, outcome: "terminal_protected" as const, rawToken: null };
     }
 
+    const resolvedEmail = input.customerEmail
+      ? input.customerEmail.toLowerCase()
+      : current.customerEmail;
+    const resolvedPi = input.stripePaymentIntentId ?? current.stripePaymentIntentId;
+
+    // N-4: Check durable out-of-order Stripe payment facts BEFORE granting access.
+    if (resolvedPi) {
+      const priorFacts = await tx.queryAll<{ outcome: string }>(
+        "SELECT outcome FROM stripe_payment_events WHERE stripe_payment_intent_id = ?",
+        [resolvedPi]
+      );
+      const outcomes = new Set(priorFacts.map((f) => String(f.outcome)));
+      const priorTerminalStatus: PaymentStatus | null = outcomes.has("full_refund")
+        ? "refunded"
+        : outcomes.has("dispute_opened") || outcomes.has("dispute_lost")
+          ? "disputed"
+          : null;
+
+      if (priorTerminalStatus) {
+        const revokes = settings.refundRevokesAccess;
+        await tx.execute(
+          `UPDATE orders SET
+            payment_status = ?,
+            fulfillment_status = ?,
+            customer_email = ?,
+            stripe_payment_intent_id = ?,
+            amount_tax = ?,
+            amount_total = ?,
+            paid_at = COALESCE(paid_at, ?),
+            refunded_at = CASE WHEN ? = 'refunded' THEN COALESCE(refunded_at, ?) ELSE refunded_at END,
+            updated_at = ?
+           WHERE id = ?`,
+          [
+            priorTerminalStatus,
+            revokes ? "revoked" : current.fulfillmentStatus,
+            resolvedEmail,
+            resolvedPi,
+            input.amountTax,
+            input.amountTotal,
+            nowIso,
+            priorTerminalStatus,
+            nowIso,
+            nowIso,
+            current.id,
+          ]
+        );
+        if (revokes) {
+          await tx.execute(
+            "UPDATE download_entitlements SET status = 'revoked', revoked_at = ? WHERE order_id = ? AND status = 'active'",
+            [nowIso, current.id]
+          );
+        }
+        const protectedRow = await tx.queryOne<Record<string, unknown>>(
+          "SELECT * FROM orders WHERE id = ?",
+          [current.id]
+        );
+        return {
+          order: mapOrder(protectedRow!),
+          outcome: "terminal_protected" as const,
+          rawToken: null,
+        };
+      }
+    }
+
     const existingActive = await tx.queryOne<{ id: string }>(
       "SELECT id FROM download_entitlements WHERE order_id = ? AND status = 'active' LIMIT 1",
       [current.id]
     );
 
     const alreadyPaid = current.paymentStatus === "paid";
-    const resolvedEmail = input.customerEmail
-      ? input.customerEmail.toLowerCase()
-      : current.customerEmail;
-    const resolvedPi = input.stripePaymentIntentId ?? current.stripePaymentIntentId;
     const fulfillmentStatus: FulfillmentStatus =
       existingActive || input.digitalAssetId ? "fulfilled" : "unfulfilled";
 
@@ -951,9 +1078,9 @@ export async function fulfillOrderAtomically(input: {
       const entId = `ent_${crypto.randomUUID()}`;
       await tx.execute(
         `INSERT INTO download_entitlements (
-          id, order_id, digital_asset_id, status, access_token_hash,
+          id, order_id, digital_asset_id, status, source, access_token_hash,
           expires_at, maximum_downloads, download_count, created_at, revoked_at, last_downloaded_at
-        ) VALUES (?, ?, ?, 'active', ?, ?, ?, 0, ?, NULL, NULL)`,
+        ) VALUES (?, ?, ?, 'active', 'email', ?, ?, ?, 0, ?, NULL, NULL)`,
         [
           entId,
           current.id,
@@ -964,6 +1091,23 @@ export async function fulfillOrderAtomically(input: {
           nowIso,
         ]
       );
+
+      // Enqueue transactional outbox rows atomically with the entitlement grant
+      if (input.outboxEmails && input.outboxEmails.length > 0) {
+        for (const item of input.outboxEmails) {
+          await enqueueEmailOutbox(
+            {
+              idempotencyKey: item.idempotencyKey,
+              orderId: current.id,
+              emailType: item.emailType,
+              recipient: item.recipient,
+              subject: item.subject,
+              payload: item.payloadBuilder(rawToken, current.orderNumber),
+            },
+            tx
+          );
+        }
+      }
     }
 
     const updatedRow = await tx.queryOne<Record<string, unknown>>(
@@ -988,6 +1132,7 @@ export async function issueEntitlementForOrder(input: {
   digitalAssetId: string;
   revokeExisting?: boolean;
   expiryMinutes?: number;
+  maximumDownloads?: number;
   source?: "email" | "browser" | "recovery" | "admin";
 }): Promise<{ entitlement: DownloadEntitlementRecord; rawToken: string }> {
   const c = await db();
@@ -1003,6 +1148,7 @@ export async function issueEntitlementForOrder(input: {
   const expiresAt = new Date(now.getTime() + ttlMs).toISOString();
   const id = `ent_${crypto.randomUUID()}`;
   const source = input.source || "email";
+  const maxDownloads = input.maximumDownloads ?? settings.maxDownloads;
 
   await c.transaction(async (tx) => {
     if (input.revokeExisting) {
@@ -1024,7 +1170,7 @@ export async function issueEntitlementForOrder(input: {
         source,
         tokenHash,
         expiresAt,
-        settings.maxDownloads,
+        maxDownloads,
         now.toISOString(),
       ]
     );
@@ -1484,6 +1630,9 @@ export async function getWebhookEvent(eventId: string): Promise<WebhookEventReco
     provider: "stripe",
     eventType: String(row.event_type),
     processingStatus: String(row.processing_status) as WebhookEventRecord["processingStatus"],
+    attemptCount: row.attempt_count ? Number(row.attempt_count) : 1,
+    leaseToken: row.lease_token ? String(row.lease_token) : null,
+    leaseExpiresAt: row.lease_expires_at ? String(row.lease_expires_at) : null,
     processedAt: String(row.processed_at),
     failureReason: row.failure_reason ? String(row.failure_reason) : null,
   };
@@ -1500,6 +1649,9 @@ export async function listRecentWebhookEvents(limit = 20): Promise<WebhookEventR
     provider: "stripe",
     eventType: String(row.event_type),
     processingStatus: String(row.processing_status) as WebhookEventRecord["processingStatus"],
+    attemptCount: row.attempt_count ? Number(row.attempt_count) : 1,
+    leaseToken: row.lease_token ? String(row.lease_token) : null,
+    leaseExpiresAt: row.lease_expires_at ? String(row.lease_expires_at) : null,
     processedAt: String(row.processed_at),
     failureReason: row.failure_reason ? String(row.failure_reason) : null,
   }));
@@ -1515,11 +1667,11 @@ export async function recordWebhookEvent(input: {
   const nowIso = new Date().toISOString();
   const sql =
     c.dialect === "postgres"
-      ? `INSERT INTO webhook_events (event_id, provider, event_type, processing_status, claimed_at, attempt_count, processed_at, failure_reason)
-         VALUES (?, 'stripe', ?, ?, ?, 1, ?, ?)
+      ? `INSERT INTO webhook_events (event_id, provider, event_type, processing_status, claimed_at, attempt_count, lease_token, lease_expires_at, processed_at, failure_reason)
+         VALUES (?, 'stripe', ?, ?, ?, 1, NULL, NULL, ?, ?)
          ON CONFLICT (event_id) DO NOTHING`
-      : `INSERT OR IGNORE INTO webhook_events (event_id, provider, event_type, processing_status, claimed_at, attempt_count, processed_at, failure_reason)
-         VALUES (?, 'stripe', ?, ?, ?, 1, ?, ?)`;
+      : `INSERT OR IGNORE INTO webhook_events (event_id, provider, event_type, processing_status, claimed_at, attempt_count, lease_token, lease_expires_at, processed_at, failure_reason)
+         VALUES (?, 'stripe', ?, ?, ?, 1, NULL, NULL, ?, ?)`;
   const res = await c.execute(sql, [
     input.eventId,
     input.eventType,
@@ -1531,21 +1683,30 @@ export async function recordWebhookEvent(input: {
   return res.rowCount > 0;
 }
 
+export type ClaimWebhookResult =
+  | { outcome: "claimed"; leaseToken: string; attemptCount: number }
+  | { outcome: "duplicate" }
+  | { outcome: "permanent_failed" }
+  | { outcome: "in_progress" };
+
 /**
- * Atomically claims a Stripe webhook event for processing (F-02):
- * - Inserts new event as 'processing'.
- * - Reclaims ONLY if prior status is 'failed' OR a 'processing' lease is stale (>2 min).
- * - Returns 'duplicate' for 'processed' / 'ignored', and 'in_progress' for active claims.
+ * Atomically claims a Stripe webhook event with a unique fencing lease token (N-2, N-6):
+ * - Inserts new event as 'processing' with fresh lease_token & lease_expires_at.
+ * - Reclaims ONLY if prior status is 'failed' OR a 'processing' lease is expired.
+ * - Never reclaims 'processed', 'ignored', or 'permanent_failed'.
+ * - Only treats unique-constraint errors as 'in_progress'; rethrows all other DB errors.
  */
 export async function claimWebhookEvent(input: {
   eventId: string;
   eventType: string;
   staleLeaseMs?: number;
-}): Promise<"claimed" | "duplicate" | "in_progress"> {
+}): Promise<ClaimWebhookResult> {
   const c = await db();
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
-  const staleIso = new Date(now - (input.staleLeaseMs ?? 2 * 60_000)).toISOString();
+  const leaseMs = input.staleLeaseMs ?? 2 * 60_000;
+  const leaseExpiresAt = new Date(now + leaseMs).toISOString();
+  const staleIso = new Date(now - leaseMs).toISOString();
 
   return c.transaction(async (tx) => {
     const lockClause = tx.dialect === "postgres" ? " FOR UPDATE" : "";
@@ -1555,62 +1716,444 @@ export async function claimWebhookEvent(input: {
     );
 
     if (!existing) {
+      const leaseToken = crypto.randomUUID();
       try {
         await tx.execute(
-          `INSERT INTO webhook_events (event_id, provider, event_type, processing_status, claimed_at, attempt_count, processed_at, failure_reason)
-           VALUES (?, 'stripe', ?, 'processing', ?, 1, ?, NULL)`,
-          [input.eventId, input.eventType, nowIso, nowIso]
+          `INSERT INTO webhook_events (
+            event_id, provider, event_type, processing_status, claimed_at,
+            attempt_count, lease_token, lease_expires_at, processed_at, failure_reason
+          ) VALUES (?, 'stripe', ?, 'processing', ?, 1, ?, ?, ?, NULL)`,
+          [input.eventId, input.eventType, nowIso, leaseToken, leaseExpiresAt, nowIso]
         );
-        return "claimed" as const;
-      } catch {
-        // Concurrent insert won the PK race — treat as in_progress so caller returns retryable 409
-        return "in_progress" as const;
+        return { outcome: "claimed" as const, leaseToken, attemptCount: 1 };
+      } catch (err) {
+        if (isUniqueConstraintError(err)) {
+          return { outcome: "in_progress" as const };
+        }
+        throw err;
       }
     }
 
     const status = String(existing.processing_status);
     if (status === "processed" || status === "ignored") {
-      return "duplicate" as const;
+      return { outcome: "duplicate" as const };
+    }
+    if (status === "permanent_failed") {
+      return { outcome: "permanent_failed" as const };
     }
 
     if (status === "processing") {
+      const leaseExp = existing.lease_expires_at ? String(existing.lease_expires_at) : null;
       const claimedAt = existing.claimed_at ? String(existing.claimed_at) : String(existing.processed_at);
-      if (claimedAt > staleIso) {
-        return "in_progress" as const;
+      const stillActive = leaseExp ? leaseExp > nowIso : claimedAt > staleIso;
+      if (stillActive) {
+        return { outcome: "in_progress" as const };
       }
     }
 
-    await tx.execute(
+    const leaseToken = crypto.randomUUID();
+    const nextAttempt = Number(existing.attempt_count ?? 1) + 1;
+    const upd = await tx.execute(
       `UPDATE webhook_events
        SET processing_status = 'processing',
            claimed_at = ?,
-           attempt_count = attempt_count + 1,
+           attempt_count = ?,
+           lease_token = ?,
+           lease_expires_at = ?,
            failure_reason = NULL
-       WHERE event_id = ?`,
-      [nowIso, input.eventId]
+       WHERE event_id = ? AND processing_status IN ('failed', 'processing')`,
+      [nowIso, nextAttempt, leaseToken, leaseExpiresAt, input.eventId]
     );
-    return "claimed" as const;
+    if (upd.rowCount !== 1) {
+      return { outcome: "in_progress" as const };
+    }
+    return { outcome: "claimed" as const, leaseToken, attemptCount: nextAttempt };
   });
 }
 
+/**
+ * Fenced webhook finalization (N-2): only the current lease owner may transition
+ * a 'processing' event to its terminal/retryable outcome.
+ */
 export async function finalizeWebhookEvent(input: {
   eventId: string;
-  processingStatus: "processed" | "ignored" | "failed";
+  leaseToken: string;
+  processingStatus: "processed" | "ignored" | "failed" | "permanent_failed";
   failureReason?: string | null;
-}): Promise<void> {
+}): Promise<{ updated: boolean }> {
   const c = await db();
-  await c.execute(
+  const res = await c.execute(
     `UPDATE webhook_events
      SET processing_status = ?,
          processed_at = ?,
-         failure_reason = ?
-     WHERE event_id = ?`,
+         failure_reason = ?,
+         lease_token = NULL,
+         lease_expires_at = NULL
+     WHERE event_id = ? AND lease_token = ? AND processing_status = 'processing'`,
     [
       input.processingStatus,
       new Date().toISOString(),
       input.failureReason ? input.failureReason.slice(0, 200) : null,
       input.eventId,
+      input.leaseToken,
     ]
+  );
+  return { updated: res.rowCount === 1 };
+}
+
+export async function heartbeatWebhookLease(
+  eventId: string,
+  leaseToken: string,
+  extendMs = 2 * 60_000
+): Promise<boolean> {
+  const c = await db();
+  const newExp = new Date(Date.now() + extendMs).toISOString();
+  const res = await c.execute(
+    `UPDATE webhook_events
+     SET lease_expires_at = ?
+     WHERE event_id = ? AND lease_token = ? AND processing_status = 'processing'`,
+    [newExp, eventId, leaseToken]
+  );
+  return res.rowCount === 1;
+}
+
+// --- Durable Stripe Payment Facts (N-4) ---
+export async function recordStripePaymentEvent(input: {
+  eventId: string;
+  stripePaymentIntentId: string;
+  stripeChargeId?: string | null;
+  eventType: string;
+  outcome: StripePaymentEventOutcome;
+  amountCents?: number | null;
+  currency?: string | null;
+  rawStatus?: string | null;
+}): Promise<boolean> {
+  const c = await db();
+  const nowIso = new Date().toISOString();
+  const sql =
+    c.dialect === "postgres"
+      ? `INSERT INTO stripe_payment_events (
+          event_id, stripe_payment_intent_id, stripe_charge_id, event_type, outcome,
+          amount_cents, currency, raw_status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (event_id) DO NOTHING`
+      : `INSERT OR IGNORE INTO stripe_payment_events (
+          event_id, stripe_payment_intent_id, stripe_charge_id, event_type, outcome,
+          amount_cents, currency, raw_status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  const res = await c.execute(sql, [
+    input.eventId,
+    input.stripePaymentIntentId,
+    input.stripeChargeId ?? null,
+    input.eventType,
+    input.outcome,
+    input.amountCents ?? null,
+    input.currency ?? null,
+    input.rawStatus ?? null,
+    nowIso,
+  ]);
+  return res.rowCount > 0;
+}
+
+export async function getStripePaymentEventsForIntent(
+  stripePaymentIntentId: string
+): Promise<StripePaymentEventRecord[]> {
+  const c = await db();
+  const rows = await c.queryAll<Record<string, unknown>>(
+    "SELECT * FROM stripe_payment_events WHERE stripe_payment_intent_id = ? ORDER BY created_at ASC",
+    [stripePaymentIntentId]
+  );
+  return rows.map((r) => ({
+    eventId: String(r.event_id),
+    stripePaymentIntentId: String(r.stripe_payment_intent_id),
+    stripeChargeId: r.stripe_charge_id ? String(r.stripe_charge_id) : null,
+    eventType: String(r.event_type),
+    outcome: String(r.outcome) as StripePaymentEventOutcome,
+    amountCents: r.amount_cents === null || r.amount_cents === undefined ? null : Number(r.amount_cents),
+    currency: r.currency ? String(r.currency) : null,
+    rawStatus: r.raw_status ? String(r.raw_status) : null,
+    createdAt: String(r.created_at),
+  }));
+}
+
+// --- Operational Alerts (N-8) ---
+export async function createOperationalAlert(input: {
+  category: string;
+  severity: OperationalAlertRecord["severity"];
+  sourceId?: string | null;
+  message: string;
+  detail?: Record<string, unknown>;
+}): Promise<OperationalAlertRecord> {
+  const c = await db();
+  const id = `alt_${crypto.randomUUID()}`;
+  const nowIso = new Date().toISOString();
+  const detailJson = JSON.stringify(input.detail || {});
+  await c.execute(
+    `INSERT INTO operational_alerts (id, category, severity, source_id, message, detail_json, acknowledged_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
+    [id, input.category, input.severity, input.sourceId ?? null, input.message.slice(0, 400), detailJson, nowIso]
+  );
+  return {
+    id,
+    category: input.category,
+    severity: input.severity,
+    sourceId: input.sourceId ?? null,
+    message: input.message.slice(0, 400),
+    detailJson,
+    acknowledgedAt: null,
+    createdAt: nowIso,
+  };
+}
+
+export async function listOperationalAlerts(limit = 50): Promise<OperationalAlertRecord[]> {
+  const c = await db();
+  const rows = await c.queryAll<Record<string, unknown>>(
+    "SELECT * FROM operational_alerts ORDER BY created_at DESC LIMIT ?",
+    [Math.min(limit, 200)]
+  );
+  return rows.map((r) => ({
+    id: String(r.id),
+    category: String(r.category),
+    severity: String(r.severity) as OperationalAlertRecord["severity"],
+    sourceId: r.source_id ? String(r.source_id) : null,
+    message: String(r.message),
+    detailJson: String(r.detail_json || "{}"),
+    acknowledgedAt: r.acknowledged_at ? String(r.acknowledged_at) : null,
+    createdAt: String(r.created_at),
+  }));
+}
+
+// --- Transactional Email Outbox ---
+export async function enqueueEmailOutbox(
+  input: {
+    idempotencyKey: string;
+    orderId: string | null;
+    emailType: EmailOutboxRecord["emailType"];
+    recipient: string;
+    subject: string;
+    payload: Record<string, unknown>;
+    maxAttempts?: number;
+  },
+  client?: DbClient
+): Promise<boolean> {
+  const c = await db(client);
+  const id = `obx_${crypto.randomUUID()}`;
+  const nowIso = new Date().toISOString();
+  const sql =
+    c.dialect === "postgres"
+      ? `INSERT INTO email_outbox (
+          id, idempotency_key, order_id, email_type, recipient, subject, payload_json,
+          status, lease_token, lease_expires_at, attempt_count, max_attempts,
+          next_attempt_at, last_error, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, 0, ?, ?, NULL, ?, ?)
+        ON CONFLICT (idempotency_key) DO NOTHING`
+      : `INSERT OR IGNORE INTO email_outbox (
+          id, idempotency_key, order_id, email_type, recipient, subject, payload_json,
+          status, lease_token, lease_expires_at, attempt_count, max_attempts,
+          next_attempt_at, last_error, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, 0, ?, ?, NULL, ?, ?)`;
+  const res = await c.execute(sql, [
+    id,
+    input.idempotencyKey,
+    input.orderId,
+    input.emailType,
+    input.recipient.toLowerCase(),
+    input.subject.slice(0, 200),
+    JSON.stringify(input.payload),
+    input.maxAttempts ?? 5,
+    nowIso,
+    nowIso,
+    nowIso,
+  ]);
+  return res.rowCount > 0;
+}
+
+function mapEmailOutbox(row: Record<string, unknown>): EmailOutboxRecord {
+  return {
+    id: String(row.id),
+    idempotencyKey: String(row.idempotency_key),
+    orderId: row.order_id ? String(row.order_id) : null,
+    emailType: String(row.email_type) as EmailOutboxRecord["emailType"],
+    recipient: String(row.recipient),
+    subject: String(row.subject),
+    payloadJson: String(row.payload_json),
+    status: String(row.status) as EmailOutboxRecord["status"],
+    leaseToken: row.lease_token ? String(row.lease_token) : null,
+    leaseExpiresAt: row.lease_expires_at ? String(row.lease_expires_at) : null,
+    attemptCount: Number(row.attempt_count ?? 0),
+    maxAttempts: Number(row.max_attempts ?? 5),
+    nextAttemptAt: String(row.next_attempt_at),
+    lastError: row.last_error ? String(row.last_error) : null,
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export async function claimNextEmailOutboxBatch(
+  limit = 5,
+  leaseMs = 60_000
+): Promise<Array<EmailOutboxRecord & { leaseToken: string }>> {
+  const c = await db();
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const leaseExpiresAt = new Date(now + leaseMs).toISOString();
+
+  return c.transaction(async (tx) => {
+    const lockClause = tx.dialect === "postgres" ? " FOR UPDATE SKIP LOCKED" : "";
+    const candidates = await tx.queryAll<Record<string, unknown>>(
+      `SELECT * FROM email_outbox
+       WHERE (
+         (status IN ('pending', 'failed') AND next_attempt_at <= ?)
+         OR (status = 'processing' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?)
+       )
+       ORDER BY next_attempt_at ASC
+       LIMIT ?${lockClause}`,
+      [nowIso, nowIso, Math.min(limit, 25)]
+    );
+
+    const claimed: Array<EmailOutboxRecord & { leaseToken: string }> = [];
+    for (const row of candidates) {
+      const id = String(row.id);
+      const leaseToken = crypto.randomUUID();
+      const nextAttempt = Number(row.attempt_count ?? 0) + 1;
+      const upd = await tx.execute(
+        `UPDATE email_outbox
+         SET status = 'processing', lease_token = ?, lease_expires_at = ?, attempt_count = ?, updated_at = ?
+         WHERE id = ? AND (status IN ('pending', 'failed') OR (status = 'processing' AND lease_expires_at <= ?))`,
+        [leaseToken, leaseExpiresAt, nextAttempt, nowIso, id, nowIso]
+      );
+      if (upd.rowCount === 1) {
+        claimed.push({
+          ...mapEmailOutbox(row),
+          status: "processing",
+          leaseToken,
+          leaseExpiresAt,
+          attemptCount: nextAttempt,
+          updatedAt: nowIso,
+        });
+      }
+    }
+    return claimed;
+  });
+}
+
+export async function completeEmailOutboxItem(input: {
+  id: string;
+  leaseToken: string;
+  outcome: "sent" | "failed" | "permanent_failed";
+  error?: string | null;
+  retryDelayMs?: number;
+}): Promise<{ updated: boolean }> {
+  const c = await db();
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const nextAttemptAt = new Date(now + (input.retryDelayMs ?? 30_000)).toISOString();
+  const res = await c.execute(
+    `UPDATE email_outbox
+     SET status = ?,
+         lease_token = NULL,
+         lease_expires_at = NULL,
+         next_attempt_at = ?,
+         last_error = ?,
+         updated_at = ?
+     WHERE id = ? AND lease_token = ? AND status = 'processing'`,
+    [
+      input.outcome,
+      input.outcome === "failed" ? nextAttemptAt : nowIso,
+      input.error ? input.error.slice(0, 300) : null,
+      nowIso,
+      input.id,
+      input.leaseToken,
+    ]
+  );
+  return { updated: res.rowCount === 1 };
+}
+
+export async function listEmailOutbox(limit = 50): Promise<EmailOutboxRecord[]> {
+  const c = await db();
+  const rows = await c.queryAll<Record<string, unknown>>(
+    "SELECT * FROM email_outbox ORDER BY created_at DESC LIMIT ?",
+    [Math.min(limit, 100)]
+  );
+  return rows.map(mapEmailOutbox);
+}
+
+// --- Durable Storage Deletion Queue (N-3) ---
+export async function isStorageKeyProtected(storageKey: string): Promise<boolean> {
+  const c = await db();
+  const asset = await c.queryOne<{ id: string }>(
+    "SELECT id FROM digital_assets WHERE private_storage_key = ? LIMIT 1",
+    [storageKey]
+  );
+  if (asset) return true;
+  const nowIso = new Date().toISOString();
+  const activeIntent = await c.queryOne<{ id: string }>(
+    `SELECT id FROM upload_intents
+     WHERE storage_key = ?
+       AND status IN ('pending', 'processing')
+       AND expires_at > ?
+     LIMIT 1`,
+    [storageKey, nowIso]
+  );
+  return Boolean(activeIntent);
+}
+
+export async function enqueueStorageDeletion(input: {
+  storageProvider: string;
+  storageKey: string;
+  reason: string;
+}): Promise<StorageDeletionRecord> {
+  const c = await db();
+  const id = `del_${crypto.randomUUID()}`;
+  const nowIso = new Date().toISOString();
+  await c.execute(
+    `INSERT INTO storage_deletions (id, storage_provider, storage_key, reason, status, attempt_count, last_error, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'pending', 0, NULL, ?, ?)`,
+    [id, input.storageProvider, input.storageKey, input.reason.slice(0, 200), nowIso, nowIso]
+  );
+  return {
+    id,
+    storageProvider: input.storageProvider,
+    storageKey: input.storageKey,
+    reason: input.reason.slice(0, 200),
+    status: "pending",
+    attemptCount: 0,
+    lastError: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+}
+
+export async function listPendingStorageDeletions(limit = 50): Promise<StorageDeletionRecord[]> {
+  const c = await db();
+  const rows = await c.queryAll<Record<string, unknown>>(
+    "SELECT * FROM storage_deletions WHERE status IN ('pending', 'failed') ORDER BY created_at ASC LIMIT ?",
+    [Math.min(limit, 200)]
+  );
+  return rows.map((r) => ({
+    id: String(r.id),
+    storageProvider: String(r.storage_provider),
+    storageKey: String(r.storage_key),
+    reason: String(r.reason),
+    status: String(r.status) as StorageDeletionRecord["status"],
+    attemptCount: Number(r.attempt_count ?? 0),
+    lastError: r.last_error ? String(r.last_error) : null,
+    createdAt: String(r.created_at),
+    updatedAt: String(r.updated_at),
+  }));
+}
+
+export async function markStorageDeletionResult(input: {
+  id: string;
+  status: "completed" | "skipped_registered" | "failed";
+  error?: string | null;
+}): Promise<void> {
+  const c = await db();
+  await c.execute(
+    `UPDATE storage_deletions
+     SET status = ?, attempt_count = attempt_count + 1, last_error = ?, updated_at = ?
+     WHERE id = ?`,
+    [input.status, input.error ? input.error.slice(0, 200) : null, new Date().toISOString(), input.id]
   );
 }
 

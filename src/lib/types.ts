@@ -84,6 +84,8 @@ export interface UploadIntentRecord {
   diagnosticId: string;
   failureReason: string | null;
   assetId: string | null;
+  leaseToken?: string | null;
+  leaseExpiresAt?: string | null;
   expiresAt: string;
   createdAt: string;
   updatedAt: string;
@@ -139,10 +141,74 @@ export interface WebhookEventRecord {
   eventId: string;
   provider: "stripe";
   eventType: string;
-  processingStatus: "processing" | "processed" | "ignored" | "failed";
+  processingStatus: "processing" | "processed" | "ignored" | "failed" | "permanent_failed";
   attemptCount?: number;
+  leaseToken?: string | null;
+  leaseExpiresAt?: string | null;
   processedAt: string;
   failureReason: string | null;
+}
+
+export type StripePaymentEventOutcome =
+  | "full_refund"
+  | "partial_refund"
+  | "dispute_opened"
+  | "dispute_won"
+  | "dispute_lost"
+  | "dispute_closed";
+
+export interface StripePaymentEventRecord {
+  eventId: string;
+  stripePaymentIntentId: string;
+  stripeChargeId: string | null;
+  eventType: string;
+  outcome: StripePaymentEventOutcome;
+  amountCents: number | null;
+  currency: string | null;
+  rawStatus: string | null;
+  createdAt: string;
+}
+
+export interface EmailOutboxRecord {
+  id: string;
+  idempotencyKey: string;
+  orderId: string | null;
+  emailType: "purchase_confirmation" | "download_recovery" | "owner_notification";
+  recipient: string;
+  subject: string;
+  payloadJson: string;
+  status: "pending" | "processing" | "sent" | "failed" | "permanent_failed";
+  leaseToken: string | null;
+  leaseExpiresAt: string | null;
+  attemptCount: number;
+  maxAttempts: number;
+  nextAttemptAt: string;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OperationalAlertRecord {
+  id: string;
+  category: string;
+  severity: "info" | "warning" | "high" | "critical";
+  sourceId: string | null;
+  message: string;
+  detailJson: string;
+  acknowledgedAt: string | null;
+  createdAt: string;
+}
+
+export interface StorageDeletionRecord {
+  id: string;
+  storageProvider: string;
+  storageKey: string;
+  reason: string;
+  status: "pending" | "completed" | "skipped_registered" | "failed";
+  attemptCount: number;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface EmailDeliveryRecord {

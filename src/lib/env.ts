@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const HARD_MAX_PDF_UPLOAD_MB = 60;
+
 const envSchema = z.object({
   APP_ENV: z.enum(["development", "staging", "production", "test"]).default("development"),
   PUBLIC_APP_URL: z.string().url().default("http://localhost:3000"),
@@ -20,7 +22,12 @@ const envSchema = z.object({
   S3_SECRET_ACCESS_KEY: z.string().default(""),
   S3_FORCE_PATH_STYLE: z.enum(["true", "false"]).default("true"),
   BLOB_READ_WRITE_TOKEN: z.string().default(""),
-  MAX_PDF_UPLOAD_MB: z.coerce.number().int().min(1).max(500).default(60),
+  MAX_PDF_UPLOAD_MB: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .transform((n) => Math.min(n, HARD_MAX_PDF_UPLOAD_MB))
+    .default(HARD_MAX_PDF_UPLOAD_MB),
   EMAIL_PROVIDER: z.enum(["local", "resend"]).default("local"),
   RESEND_API_KEY: z.string().default(""),
   EMAIL_FROM: z.string().default("TailorMade Coloring Book <noreply@tailormadecoloringbook.com>"),

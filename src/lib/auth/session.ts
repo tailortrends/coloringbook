@@ -30,11 +30,12 @@ export function verifySameOrigin(request: Request): boolean {
     return true;
   }
 
+  const env = getEnv();
   const origin = request.headers.get("origin");
   const referer = request.headers.get("referer");
   const envOrigin = (() => {
     try {
-      return new URL(getEnv().PUBLIC_APP_URL).origin;
+      return new URL(env.PUBLIC_APP_URL).origin;
     } catch {
       return null;
     }
@@ -47,14 +48,18 @@ export function verifySameOrigin(request: Request): boolean {
     }
   })();
   const vercelOrigin = process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null;
+  const localOrigins =
+    env.APP_ENV === "production" ? [] : ["http://localhost:3000", "http://127.0.0.1:3000"];
 
   const allowed = new Set(
-    [envOrigin, reqOrigin, vercelOrigin, "http://localhost:3000", "http://127.0.0.1:3000"].filter(
+    [envOrigin, reqOrigin, vercelOrigin, ...localOrigins].filter(
       (v): v is string => Boolean(v)
     )
   );
 
+  // N-12: Explicit fail-closed CSRF check — reject "null" origin and originless/refererless mutations.
   if (origin) {
+    if (origin.toLowerCase() === "null") return false;
     return allowed.has(origin);
   }
   if (referer) {
@@ -64,7 +69,7 @@ export function verifySameOrigin(request: Request): boolean {
       return false;
     }
   }
-  return true;
+  return false;
 }
 
 export async function createAdminSession(adminEmail: string): Promise<{
