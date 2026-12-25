@@ -108,22 +108,27 @@ describe("Canonical domain consistency", () => {
 });
 
 describe("Digital download Refund Policy page", () => {
-  it("includes Tailor Trends LLC, digital-only final-sale rule, exceptions, support email, and review notice", () => {
+  it("includes exact policy copy and appears in product page, checkout button, footer, and order confirmation", () => {
     const src = fs.readFileSync(path.resolve(process.cwd(), "src/app/refunds/page.tsx"), "utf8");
+    expect(src).toContain("Digital Download Refund & Returns Policy");
     expect(src).toContain("Tailor Trends LLC");
     expect(src).toContain("TailorMade Coloring Book");
-    expect(src).toContain("sales are generally final after successful download");
-    expect(src).toContain("No physical book is printed or shipped");
-    expect(src).toContain("Defective or incorrect files");
-    expect(src).toContain("Duplicate charges");
-    expect(src).toContain("Mandatory consumer rights");
+    expect(src).toContain("all sales are generally");
+    expect(src).toContain("considered final once the purchased file has been successfully downloaded");
+    expect(src).toContain("No physical product will be shipped for digital");
+    expect(src).toContain("Defective or incorrect products");
+    expect(src).toContain("Duplicate purchases");
+    expect(src).toContain("Personal-use license");
     expect(src).toContain("tailormadecoloringbook@gmail.com");
-    expect(src).toContain("does not constitute formal legal advice");
+    expect(src).toContain("does not limit any consumer rights that cannot lawfully be excluded");
+    expect(src).toContain("Have it reviewed before relying on it legally");
 
     const storefront = fs.readFileSync(path.resolve(process.cwd(), "src/components/StorefrontView.tsx"), "utf8");
     expect(storefront).toContain("/refunds");
-    expect(storefront).toContain("Sales are");
-    expect(storefront).toContain("generally final after successful download");
+
+    const purchaseBtn = fs.readFileSync(path.resolve(process.cwd(), "src/components/PurchaseButton.tsx"), "utf8");
+    expect(purchaseBtn).toContain("/refunds");
+    expect(purchaseBtn).toContain("generally non-refundable after successful download");
 
     const footer = fs.readFileSync(path.resolve(process.cwd(), "src/components/SiteFooter.tsx"), "utf8");
     expect(footer).toContain("/refunds");

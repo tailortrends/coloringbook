@@ -2,73 +2,78 @@ import type { Metadata } from "next";
 import { LegalPageShell } from "@/components/LegalPageShell";
 
 export const metadata: Metadata = {
-  title: "Refund Policy",
+  title: "Digital Download Refund & Returns Policy",
   description:
-    "Digital download refund policy for TailorMade Coloring Book, operated by Tailor Trends LLC.",
+    "Digital download refund and returns policy for TailorMade Coloring Book, operated by Tailor Trends LLC.",
 };
 
 export default function RefundsPage() {
   return (
-    <LegalPageShell title="Refund Policy">
+    <LegalPageShell title="Digital Download Refund & Returns Policy">
       <p>
-        This Refund Policy applies to digital coloring and activity books sold by{" "}
-        <strong>TailorMade Coloring Book</strong>, operated by{" "}
-        <strong>Tailor Trends LLC</strong>. It is provided as an operational policy
-        draft for final owner review and does not constitute formal legal advice.
+        <strong>TailorMade Coloring Book</strong> — Operated by{" "}
+        <strong>Tailor Trends LLC</strong>
+      </p>
+      <p>
+        <em>
+          Notice: This is a practical draft, not a determination that it satisfies every
+          jurisdiction. Have it reviewed before relying on it legally.
+        </em>
       </p>
 
-      <h2>Digital Products — No Physical Shipping</h2>
+      <h2>Digital products</h2>
       <p>
-        All products sold directly on this website are downloadable digital PDF files.
-        No physical book is printed or shipped.
+        All products sold through TailorMade Coloring Book are digital downloads unless
+        expressly stated otherwise. No physical product will be shipped for digital
+        purchases.
       </p>
 
-      <h2>General Rule: Final Sale After Successful Download</h2>
+      <h2>Refunds and returns</h2>
       <p>
-        Because digital files cannot be returned once accessed,{" "}
-        <strong>sales are generally final after successful download</strong>. We do not
-        offer refunds for change of mind after a file has been successfully downloaded.
-        Please review the product description and preview pages before purchasing.
+        Because digital products cannot be physically returned, all sales are generally
+        considered final once the purchased file has been successfully downloaded.
+      </p>
+      <p>
+        We do not offer refunds or exchanges for change of mind, accidental purchases, or
+        dissatisfaction after successful download.
       </p>
 
-      <h2>Exceptions &amp; How We Help</h2>
-      <ul>
-        <li>
-          <strong>Technical access issues:</strong> If you have trouble finding your
-          email, opening the PDF, or accessing your download link, contact us and we
-          will help restore access.
-        </li>
-        <li>
-          <strong>Defective or incorrect files:</strong> If a file is corrupted,
-          incomplete, or does not match the product description, we will review the
-          issue and provide a corrected file or appropriate resolution.
-        </li>
-        <li>
-          <strong>Duplicate charges:</strong> If you are accidentally charged more
-          than once for the same order, contact us with your order details so we can
-          investigate and refund any verified duplicate payment through Stripe.
-        </li>
-        <li>
-          <strong>Mandatory consumer rights:</strong> Nothing in this policy limits
-          any consumer rights that cannot be waived under applicable law.
-        </li>
-      </ul>
-
-      <h2>Personal Use &amp; Revocation</h2>
+      <h2>Download and technical issues</h2>
       <p>
-        Purchased PDFs are licensed for personal, non-commercial household use unless
-        otherwise stated. When a full refund or chargeback is processed, active
-        download links for that order are automatically revoked.
+        If you experience difficulty accessing or downloading your purchased product,
+        please contact us before requesting a refund. We will make reasonable efforts to
+        help you access your purchased files.
       </p>
 
-      <h2>Contact Support</h2>
+      <h2>Defective or incorrect products</h2>
       <p>
-        Email{" "}
+        If you receive a corrupted, defective, or incorrect file, please contact us with
+        your order information. We will review the issue and may provide a corrected file,
+        replacement, or refund where appropriate.
+      </p>
+
+      <h2>Duplicate purchases</h2>
+      <p>
+        If you believe you have accidentally been charged more than once for the same
+        order, please contact us so we can investigate.
+      </p>
+
+      <h2>Personal-use license</h2>
+      <p>
+        Unless otherwise stated, purchased coloring books are licensed for personal,
+        non-commercial use only. Redistribution, resale, unauthorized sharing, or
+        commercial reproduction is prohibited.
+      </p>
+
+      <h2>Contact</h2>
+      <p>
+        For order assistance, technical support, or refund inquiries, contact:{" "}
         <a href="mailto:tailormadecoloringbook@gmail.com" style={{ color: "var(--cyan)" }}>
           tailormadecoloringbook@gmail.com
-        </a>{" "}
-        with your order number (for example, <code>TMCB-YYYYMMDD-XXXXXX</code>) and a
-        brief description of the issue.
+        </a>
+      </p>
+      <p>
+        This policy does not limit any consumer rights that cannot lawfully be excluded.
       </p>
     </LegalPageShell>
   );

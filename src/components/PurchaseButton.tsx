@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 
 interface PurchaseButtonProps {
@@ -63,6 +64,20 @@ export function PurchaseButton({
       >
         {loading ? "Redirecting to Secure Checkout..." : `${label} — ${priceFormatted}`}
       </button>
+      <p
+        style={{
+          marginTop: "0.45rem",
+          fontSize: "0.78rem",
+          color: "var(--text-dim)",
+          lineHeight: 1.4,
+        }}
+      >
+        Downloads are generally non-refundable after successful download (
+        <Link href="/refunds" style={{ color: "var(--cyan)", textDecoration: "underline" }}>
+          Refund Policy
+        </Link>
+        ).
+      </p>
       {error && (
         <p className="checkout-error" role="alert" aria-live="assertive">
           {error}
