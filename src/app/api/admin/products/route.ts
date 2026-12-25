@@ -5,6 +5,7 @@ import {
   createProduct,
   listDigitalAssetsForProduct,
   listProducts,
+  recordAdminAuditLog,
 } from "@/lib/db/repository";
 
 export const runtime = "nodejs";
@@ -18,10 +19,12 @@ const createProductSchema = z.object({
     .regex(/^[a-z0-9-]+$/, "Slug must contain only lowercase letters, numbers, and hyphens."),
   title: z.string().min(2).max(160),
   subtitle: z.string().max(200).optional(),
+  shortDescription: z.string().max(500).optional(),
   description: z.string().max(4000).optional(),
+  category: z.string().max(80).optional(),
+  ageRange: z.string().max(60).optional(),
   priceCents: z.number().int().min(50).max(100_000),
-  status: z.enum(["active", "inactive", "draft"]).optional(),
-  coverImage: z.string().min(1).max(300),
+  coverImage: z.string().max(300).optional(),
 });
 
 export async function GET(request: Request) {
@@ -57,9 +60,36 @@ export async function POST(request: Request) {
     );
   }
 
+  const metadata: Record<string, unknown> = {};
+  if (parsed.data.category?.trim()) metadata.category = parsed.data.category.trim();
+  if (parsed.data.ageRange?.trim()) metadata.ageRange = parsed.data.ageRange.trim();
+  if (parsed.data.shortDescription?.trim()) {
+    metadata.shortDescription = parsed.data.shortDescription.trim();
+  }
+
   try {
-    const product = await createProduct(parsed.data);
-    return NextResponse.json({ product }, { status: 201 });
+    // New products always start as 'draft' so they cannot be purchased until cover + PDF + metadata pass publishing checks.
+    const product = await createProduct({
+      slug: parsed.data.slug,
+      title: parsed.data.title.trim(),
+      subtitle: parsed.data.subtitle?.trim() || "",
+      description: parsed.data.description?.trim() || "",
+      priceCents: parsed.data.priceCents,
+      status: "draft",
+      coverImage: parsed.data.coverImage?.trim() || "",
+      metadata,
+    });
+
+    await recordAdminAuditLog({
+      actorEmail: auth.email,
+      action: "product.create",
+      targetType: "product",
+      targetId: product.id,
+      outcome: "success",
+      detail: `Created draft "${product.title}" (${product.slug}, ${product.priceCents}c)`,
+    }).catch(() => {});
+
+    return NextResponse.json({ product: { ...product, assets: [] } }, { status: 201 });
   } catch (err: unknown) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "Could not create product." },

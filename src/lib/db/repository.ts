@@ -232,6 +232,29 @@ export async function getProductBySlug(slug: string, client?: DbClient): Promise
   return row ? mapProduct(row) : null;
 }
 
+export function validateProductPublishReadiness(
+  product: Pick<ProductRecord, "title" | "description" | "priceCents" | "coverImage">,
+  activeAsset: DigitalAssetRecord | null
+): { ok: boolean; missing: string[] } {
+  const missing: string[] = [];
+  if (!product.title || product.title.trim().length < 2) {
+    missing.push("Product title (at least 2 characters)");
+  }
+  if (!product.description || product.description.trim().length < 10) {
+    missing.push("Full description (at least 10 characters)");
+  }
+  if (!Number.isInteger(product.priceCents) || product.priceCents < 50) {
+    missing.push("Valid selling price (at least $0.50 USD)");
+  }
+  if (!product.coverImage || !product.coverImage.trim()) {
+    missing.push("Front cover image");
+  }
+  if (!activeAsset || activeAsset.status !== "ready") {
+    missing.push("Verified private PDF digital asset");
+  }
+  return { ok: missing.length === 0, missing };
+}
+
 export async function createProduct(input: {
   id?: string;
   slug: string;
@@ -240,7 +263,10 @@ export async function createProduct(input: {
   description?: string;
   priceCents: number;
   status?: ProductStatus;
-  coverImage: string;
+  coverImage?: string;
+  galleryImages?: string[];
+  previewImages?: PreviewImageItem[];
+  metadata?: Record<string, unknown>;
 }): Promise<ProductRecord> {
   const c = await db();
   const now = new Date().toISOString();
@@ -250,7 +276,7 @@ export async function createProduct(input: {
       id, slug, title, subtitle, description, price_cents, currency, status,
       product_type, delivery_type, cover_image, gallery_images_json, preview_images_json,
       digital_asset_id, metadata_json, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, 'usd', ?, 'one_time', 'digital_download', ?, '[]', '[]', NULL, '{}', ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, 'usd', ?, 'one_time', 'digital_download', ?, ?, ?, NULL, ?, ?, ?)`,
     [
       id,
       input.slug,
@@ -259,7 +285,10 @@ export async function createProduct(input: {
       input.description ?? "",
       input.priceCents,
       input.status ?? "draft",
-      input.coverImage,
+      input.coverImage ?? "",
+      JSON.stringify(input.galleryImages ?? []),
+      JSON.stringify(input.previewImages ?? []),
+      JSON.stringify(input.metadata ?? {}),
       now,
       now,
     ]
@@ -270,6 +299,7 @@ export async function createProduct(input: {
 export async function updateProduct(
   id: string,
   patch: Partial<{
+    slug: string;
     title: string;
     subtitle: string;
     description: string;
@@ -288,11 +318,12 @@ export async function updateProduct(
   const now = new Date().toISOString();
   await c.execute(
     `UPDATE products SET
-      title = ?, subtitle = ?, description = ?, price_cents = ?, status = ?,
+      slug = ?, title = ?, subtitle = ?, description = ?, price_cents = ?, status = ?,
       cover_image = ?, gallery_images_json = ?, preview_images_json = ?,
       digital_asset_id = ?, metadata_json = ?, updated_at = ?
     WHERE id = ?`,
     [
+      patch.slug ?? current.slug,
       patch.title ?? current.title,
       patch.subtitle ?? current.subtitle,
       patch.description ?? current.description,

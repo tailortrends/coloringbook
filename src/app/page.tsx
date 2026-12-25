@@ -4,6 +4,7 @@ import {
   getActiveDigitalAssetForProduct,
   getProductBySlug,
   getStoreSettings,
+  listProducts,
   toPublicAssetSummary,
 } from "@/lib/db/repository";
 import { getEnv } from "@/lib/env";
@@ -27,12 +28,16 @@ export default async function HomePage() {
   }
 
   const asset = toPublicAssetSummary(await getActiveDigitalAssetForProduct(product.id));
+  const catalogProducts = (await listProducts()).filter(
+    (p) => p.status === "active" && p.id !== product.id
+  );
   return (
     <StorefrontView
       product={product}
       asset={asset}
       settings={settings}
       showTestBanner={env.stripeMode !== "live"}
+      catalogProducts={catalogProducts}
     />
   );
 }

@@ -7,6 +7,7 @@ import {
   AdminEmailsOperations,
   type EmailOperationsData,
 } from "@/components/AdminEmailsOperations";
+import { AdminProductsManager } from "@/components/AdminProductsManager";
 import type {
   ActivityItem,
   CustomerSummary,
@@ -158,13 +159,8 @@ export function AdminDashboardClient() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Product editor state
-  const [editTitle, setEditTitle] = useState("");
-  const [editSubtitle, setEditSubtitle] = useState("");
-  const [editDescription, setEditDescription] = useState("");
-  const [editPriceDollars, setEditPriceDollars] = useState("6.99");
-  const [editStatus, setEditStatus] = useState<"active" | "inactive" | "draft">("active");
-  const [editCoverImage, setEditCoverImage] = useState("");
+  // Selected product (shared between Products catalog and Digital Assets tab)
+  const [selectedProductId, setSelectedProductId] = useState<string>("");
 
   // Asset upload state (candidate by default, with real XHR progress/cancel/retry)
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -223,14 +219,10 @@ export function AdminDashboardClient() {
     setMetrics(data.metrics);
     setProducts(data.products);
     setRecentActivity(data.recentActivity || []);
-    if (data.products[0]) {
-      const p = data.products[0];
-      setEditTitle(p.title);
-      setEditSubtitle(p.subtitle);
-      setEditDescription(p.description);
-      setEditPriceDollars((p.priceCents / 100).toFixed(2));
-      setEditStatus(p.status);
-      setEditCoverImage(p.coverImage);
+    if (data.products.length > 0) {
+      setSelectedProductId((prev) =>
+        prev && data.products.some((p) => p.id === prev) ? prev : data.products[0].id
+      );
     }
   }, []);
 
@@ -352,37 +344,6 @@ export function AdminDashboardClient() {
     setSelectedOrder(null);
   }
 
-  async function handleSaveProduct(e: React.FormEvent) {
-    e.preventDefault();
-    const product = products[0];
-    if (!product) return;
-    const parsedPrice = Math.round(Number(editPriceDollars) * 100);
-    if (!Number.isInteger(parsedPrice) || parsedPrice < 50) {
-      notify("Enter a valid price (minimum $0.50).", true);
-      return;
-    }
-    const res = await fetch(`/api/admin/products/${product.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: editTitle,
-        subtitle: editSubtitle,
-        description: editDescription,
-        priceCents: parsedPrice,
-        status: editStatus,
-        coverImage: editCoverImage,
-      }),
-    });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
-    if (!res.ok) {
-      notify(data.error || "Failed to save product.", true);
-      return;
-    }
-    notify("Product updated. Historical orders remain unchanged.");
-    await loadDashboard(envFilter);
-    await loadHealth();
-  }
-
   function handleFileChosen(file: File | null) {
     setUploadError(null);
     setUploadProgress(null);
@@ -405,7 +366,7 @@ export function AdminDashboardClient() {
 
   async function handleUploadCandidate(e?: React.FormEvent) {
     e?.preventDefault();
-    const product = products[0];
+    const product = products.find((p) => p.id === selectedProductId) || products[0];
     if (!product) return;
     if (!selectedFile) {
       setUploadError({
@@ -791,7 +752,7 @@ export function AdminDashboardClient() {
     );
   }
 
-  const primaryProduct = products[0];
+  const primaryProduct = products.find((p) => p.id === selectedProductId) || products[0];
   const activeAsset =
     primaryProduct?.assets.find((a) => a.id === primaryProduct.digitalAssetId) || null;
 
@@ -801,7 +762,7 @@ export function AdminDashboardClient() {
     ["customers", "Customers"],
     ["downloads", "Downloads"],
     ["assets", "Digital Assets"],
-    ["products", "Product"],
+    ["products", "Products"],
     ["emails", "Emails"],
     ["health", "System Health"],
     ["settings", "Settings"],
@@ -1419,7 +1380,37 @@ export function AdminDashboardClient() {
 
               {tab === "assets" && primaryProduct && (
                 <div style={{ display: "grid", gap: "1.3rem" }}>
-                  <h1 className="admin-h1">Digital Assets</h1>
+                  <div className="admin-panel-head">
+                    <h1 className="admin-h1">Digital Assets</h1>
+                    <div className="admin-filter-row" style={{ alignItems: "center" }}>
+                      <label htmlFor="asset-product-select" className="admin-note">
+                        Book:
+                      </label>
+                      <select
+                        id="asset-product-select"
+                        name="assetProductSelect"
+                        value={primaryProduct.id}
+                        onChange={(e) => {
+                          setSelectedProductId(e.target.value);
+                          setSelectedFile(null);
+                          setUploadError(null);
+                        }}
+                        style={{
+                          padding: "0.45rem 1.8rem 0.45rem 0.75rem",
+                          borderRadius: "8px",
+                          border: "1px solid rgba(255,255,255,0.18)",
+                          background: "rgba(10,12,34,0.65)",
+                          color: "inherit",
+                        }}
+                      >
+                        {products.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.title} ({p.status})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
 
                   {activeAsset ? (
                     <div className="admin-detail-card">
@@ -1644,77 +1635,21 @@ export function AdminDashboardClient() {
                 </div>
               )}
 
-              {tab === "products" && primaryProduct && (
-                <div style={{ display: "grid", gap: "1.4rem" }}>
-                  <form onSubmit={handleSaveProduct} className="form-stack">
-                    <div className="admin-panel-head">
-                      <h1 className="admin-h1">Product Configuration</h1>
-                      <Link href={`/products/${primaryProduct.slug}`} className="btn-glass btn-sm">
-                        Preview Public Page
-                      </Link>
-                    </div>
-                    <div className="field">
-                      <label htmlFor="prod-title">Title</label>
-                      <input id="prod-title" value={editTitle} onChange={(e) => setEditTitle(e.target.value)} required />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="prod-sub">Subtitle</label>
-                      <input id="prod-sub" value={editSubtitle} onChange={(e) => setEditSubtitle(e.target.value)} />
-                    </div>
-                    <div className="field">
-                      <label htmlFor="prod-desc">Description</label>
-                      <textarea id="prod-desc" rows={4} value={editDescription} onChange={(e) => setEditDescription(e.target.value)} />
-                    </div>
-                    <div className="admin-two-col">
-                      <div className="field">
-                        <label htmlFor="prod-price">Price (USD — future orders only)</label>
-                        <input
-                          id="prod-price"
-                          type="number"
-                          step="0.01"
-                          min="0.50"
-                          value={editPriceDollars}
-                          onChange={(e) => setEditPriceDollars(e.target.value)}
-                          required
-                        />
-                      </div>
-                      <div className="field">
-                        <label htmlFor="prod-status">Status</label>
-                        <select
-                          id="prod-status"
-                          value={editStatus}
-                          onChange={(e) => setEditStatus(e.target.value as "active" | "inactive" | "draft")}
-                        >
-                          <option value="active">Active</option>
-                          <option value="inactive">Inactive</option>
-                          <option value="draft">Draft</option>
-                        </select>
-                      </div>
-                    </div>
-                    <div className="field">
-                      <label htmlFor="prod-cover">Cover Image Path</label>
-                      <input id="prod-cover" value={editCoverImage} onChange={(e) => setEditCoverImage(e.target.value)} required />
-                    </div>
-                    <div>
-                      <button type="submit" className="btn-gold">Save Product</button>
-                    </div>
-                  </form>
-
-                  <div className="admin-detail-card">
-                    <h2 className="admin-h2" style={{ marginTop: 0 }}>Product Readiness Checklist</h2>
-                    <ul className="admin-mini-list">
-                      <li>{editTitle ? "PASS" : "MISSING"} — Product name configured</li>
-                      <li>{Number(editPriceDollars) >= 0.5 ? "PASS" : "MISSING"} — Price configured (${editPriceDollars} USD)</li>
-                      <li>{editDescription.length > 20 ? "PASS" : "MISSING"} — Description configured</li>
-                      <li>{activeAsset ? "PASS" : "MISSING"} — Digital asset attached</li>
-                      <li>
-                        {activeAsset && !activeAsset.isTestEdition ? "PASS" : "PENDING OWNER"} — Active asset is final (not test placeholder)
-                      </li>
-                      <li>{healthData?.summary.sandboxReady ? "PASS" : "CHECK"} — Private storage &amp; Stripe Sandbox checkout available</li>
-                      <li>{healthData?.summary.emailReady ? "PASS" : "SIMULATED"} — Confirmation email provider ready</li>
-                    </ul>
-                  </div>
-                </div>
+              {tab === "products" && (
+                <AdminProductsManager
+                  products={products}
+                  selectedProductId={selectedProductId}
+                  onSelectProduct={setSelectedProductId}
+                  onManageAssets={(productId) => {
+                    setSelectedProductId(productId);
+                    setTab("assets");
+                  }}
+                  onRefresh={async () => {
+                    await loadDashboard(envFilter);
+                    await loadHealth();
+                  }}
+                  onNotify={notify}
+                />
               )}
 
               {tab === "emails" && (

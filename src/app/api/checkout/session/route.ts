@@ -12,6 +12,7 @@ import {
 import { getStripeClient } from "@/lib/stripe/client";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { hashIp } from "@/lib/crypto";
+import { INITIAL_PRODUCT_ID } from "@/lib/db/schema";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -95,7 +96,13 @@ export async function POST(request: Request) {
   });
 
   try {
-    const lineItem = env.STRIPE_PRICE_ID
+    // Only reuse STRIPE_PRICE_ID for the original flagship product at its original $6.99 price.
+    // Newly created or repriced books ALWAYS use authoritative server-side price_data.
+    const useConfiguredPriceId =
+      Boolean(env.STRIPE_PRICE_ID) &&
+      product.id === INITIAL_PRODUCT_ID &&
+      product.priceCents === 699;
+    const lineItem = useConfiguredPriceId
       ? { price: env.STRIPE_PRICE_ID, quantity: 1 }
       : {
           price_data: {

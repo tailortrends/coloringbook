@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { StorefrontView } from "@/components/StorefrontView";
+import { getAuthenticatedAdmin } from "@/lib/auth/session";
 import {
   getActiveDigitalAssetForProduct,
   getProductBySlug,
   getStoreSettings,
+  listProducts,
   toPublicAssetSummary,
 } from "@/lib/db/repository";
 import { getEnv } from "@/lib/env";
@@ -17,7 +19,12 @@ export async function generateMetadata(context: {
 }): Promise<Metadata> {
   const { slug } = await context.params;
   const product = await getProductBySlug(slug);
-  if (!product) return { title: "Product Not Found" };
+  if (!product || product.status !== "active") {
+    return {
+      title: "Product Preview",
+      robots: { index: false, follow: false },
+    };
+  }
   return {
     title: `${product.title} (${formatUsd(product.priceCents)})`,
     description: `${product.description} Digital PDF download. No physical product shipped.`,
@@ -32,16 +39,45 @@ export default async function ProductPage(context: {
   const product = await getProductBySlug(slug);
   if (!product) notFound();
 
+  let isAdminPreview = false;
+  if (product.status !== "active") {
+    const admin = await getAuthenticatedAdmin();
+    if (!admin) notFound();
+    isAdminPreview = true;
+  }
+
   const settings = await getStoreSettings();
   const env = getEnv();
   const asset = toPublicAssetSummary(await getActiveDigitalAssetForProduct(product.id));
+  const catalogProducts = (await listProducts()).filter(
+    (p) => p.status === "active" && p.id !== product.id
+  );
 
   return (
-    <StorefrontView
-      product={product}
-      asset={asset}
-      settings={settings}
-      showTestBanner={env.stripeMode !== "live"}
-    />
+    <>
+      {isAdminPreview && (
+        <div
+          role="status"
+          style={{
+            background: "#3b2c0a",
+            color: "#ffdb57",
+            borderBottom: "1px solid #8a6b1d",
+            padding: "0.65rem 1rem",
+            textAlign: "center",
+            fontSize: "0.88rem",
+            fontWeight: 700,
+          }}
+        >
+          ADMIN PREVIEW — Status: {product.status.toUpperCase()} (hidden from customers and not purchasable until published)
+        </div>
+      )}
+      <StorefrontView
+        product={product}
+        asset={asset}
+        settings={settings}
+        showTestBanner={env.stripeMode !== "live"}
+        catalogProducts={catalogProducts}
+      />
+    </>
   );
 }

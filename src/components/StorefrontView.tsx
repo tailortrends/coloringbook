@@ -4,6 +4,7 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { PurchaseButton } from "@/components/PurchaseButton";
 import { PreviewGallery } from "@/components/PreviewGallery";
 import { formatBytes, formatDimensionsInches, formatUsd } from "@/lib/money";
+import { INITIAL_PRODUCT_ID } from "@/lib/db/schema";
 import type { ProductRecord, PublicAssetSummary, StoreSettingsRecord } from "@/lib/types";
 
 interface CharacterMeta {
@@ -19,6 +20,7 @@ interface StorefrontViewProps {
   asset: PublicAssetSummary | null;
   settings: StoreSettingsRecord;
   showTestBanner: boolean;
+  catalogProducts?: ProductRecord[];
 }
 
 export function StorefrontView({
@@ -26,7 +28,12 @@ export function StorefrontView({
   asset,
   settings,
   showTestBanner,
+  catalogProducts = [],
 }: StorefrontViewProps) {
+  const isFlagship = product.id === INITIAL_PRODUCT_ID;
+  const category = typeof product.metadata?.category === "string" ? product.metadata.category.trim() : "";
+  const ageRange = typeof product.metadata?.ageRange === "string" ? product.metadata.ageRange.trim() : "";
+  const shortDesc = typeof product.metadata?.shortDescription === "string" ? product.metadata.shortDescription.trim() : "";
   const priceFormatted = formatUsd(product.priceCents);
   const characters = (product.metadata?.characters as CharacterMeta[] | undefined) || [];
   const dimensionsFormatted = asset
@@ -128,7 +135,11 @@ export function StorefrontView({
               <span className="hero-badge">✦ DIGITAL PRINTABLE COLORING &amp; ACTIVITY BOOK</span>
 
               <h1 id="hero-headline">
-                A Cosmic Adventure <em>Waiting to Be Colored</em>
+                {isFlagship ? (
+                  <>A Cosmic Adventure <em>Waiting to Be Colored</em></>
+                ) : (
+                  <>{product.title}</>
+                )}
               </h1>
 
               <p className="hero-sub">{product.description}</p>
@@ -138,7 +149,11 @@ export function StorefrontView({
                   {priceFormatted}
                   <span className="price-currency">USD</span>
                 </span>
-                <span className="price-meta">One-time purchase • Instant PDF download</span>
+                <span className="price-meta">
+                  One-time purchase • Instant PDF download
+                  {category ? ` • ${category}` : ""}
+                  {ageRange ? ` • ${ageRange}` : ""}
+                </span>
               </div>
 
               <ul className="hero-checks" aria-label="Key highlights">
@@ -148,7 +163,11 @@ export function StorefrontView({
                 </li>
                 <li>
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
-                  <span>Space-themed coloring scenes and activity mazes</span>
+                  <span>
+                    {isFlagship
+                      ? "Space-themed coloring scenes and activity mazes"
+                      : shortDesc || product.subtitle || "Printable digital coloring and activity pages"}
+                  </span>
                 </li>
                 <li>
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
@@ -189,25 +208,54 @@ export function StorefrontView({
               <span className="sparkle sp-4" aria-hidden="true">✦</span>
 
               <div className="book-showcase">
-                <img
-                  className="hero-cutout cutout-zippy"
-                  src="/images/space-explorers/zippy_cutout.png"
-                  alt=""
-                  aria-hidden="true"
-                />
-                <img
-                  className="hero-cutout cutout-beep"
-                  src="/images/space-explorers/beep_cutout.png"
-                  alt=""
-                  aria-hidden="true"
-                />
+                {isFlagship && (
+                  <>
+                    <img
+                      className="hero-cutout cutout-zippy"
+                      src="/images/space-explorers/zippy_cutout.png"
+                      alt=""
+                      aria-hidden="true"
+                    />
+                    <img
+                      className="hero-cutout cutout-beep"
+                      src="/images/space-explorers/beep_cutout.png"
+                      alt=""
+                      aria-hidden="true"
+                    />
+                  </>
+                )}
                 <div className="book-3d">
-                  <img
-                    src={product.coverImage}
-                    alt={`${product.title} cover artwork`}
-                    width={1752}
-                    height={2336}
-                  />
+                  {product.coverImage ? (
+                    <img
+                      src={product.coverImage}
+                      alt={`${product.title} cover artwork`}
+                      width={1752}
+                      height={2336}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: "100%",
+                        aspectRatio: "3 / 4",
+                        borderRadius: "14px",
+                        border: "2px dashed rgba(255,219,87,0.4)",
+                        background: "rgba(18,20,56,0.92)",
+                        color: "var(--text-muted)",
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        padding: "2rem",
+                        textAlign: "center",
+                        gap: "0.5rem",
+                      }}
+                    >
+                      <strong style={{ color: "var(--gold)", fontSize: "1.1rem" }}>
+                        {product.title}
+                      </strong>
+                      <span style={{ fontSize: "0.86rem" }}>Cover image pending upload</span>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -426,6 +474,52 @@ export function StorefrontView({
             </div>
           </div>
         </section>
+
+        {catalogProducts.length > 0 && (
+          <section className="section" aria-labelledby="catalog-heading">
+            <div className="container">
+              <div className="section-head">
+                <span className="section-eyebrow">MORE FROM {settings.businessName.toUpperCase()}</span>
+                <h2 id="catalog-heading">More Digital Coloring Books</h2>
+              </div>
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))",
+                  gap: "1.25rem",
+                }}
+              >
+                {catalogProducts.map((item) => (
+                  <Link
+                    key={item.id}
+                    href={`/products/${item.slug}`}
+                    className="card-surface"
+                    style={{ display: "grid", gap: "0.75rem", textDecoration: "none", color: "inherit" }}
+                  >
+                    {item.coverImage ? (
+                      <img
+                        src={item.coverImage}
+                        alt={`${item.title} cover`}
+                        style={{ width: "100%", aspectRatio: "3 / 4", objectFit: "cover", borderRadius: "10px" }}
+                      />
+                    ) : null}
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: "1.05rem" }}>{item.title}</div>
+                      {item.subtitle && (
+                        <div style={{ fontSize: "0.86rem", color: "var(--text-muted)", marginTop: "0.2rem" }}>
+                          {item.subtitle}
+                        </div>
+                      )}
+                      <div style={{ marginTop: "0.5rem", fontWeight: 800, color: "var(--gold)" }}>
+                        {formatUsd(item.priceCents)} USD
+                      </div>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
 
         {/* SECTION 7: FINAL PURCHASE BANNER */}
         <section className="section" aria-labelledby="final-cta-heading">
