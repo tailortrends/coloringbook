@@ -1,9 +1,15 @@
-# Firebase App Hosting compatibility template (NOT deployed / NOT linked to billing).
-# Safe to keep in the repo alongside Vercel; Vercel ignores this file completely.
-# Before any future Firebase deployment:
-#   1. Owner must approve upgrading the Firebase project to Blaze.
-#   2. Create secrets via `firebase apphosting:secrets:set <NAME>` (never commit values).
-#   3. Keep `ALLOW_LIVE_STRIPE` set to "false" until controlled launch sign-off.
+# Firebase App Hosting configuration for TailorMade Coloring Book (project: tmcb-ec772)
+# Status: PREPARED ONLY — NOT deployed, Blaze NOT enabled, live checkout DISABLED.
+# Vercel ignores this file completely, preserving coloringbook-gv5f as fallback.
+#
+# Official schema reference: https://firebase.google.com/docs/app-hosting/configure
+# Node.js runtime: Next.js 15.5.31 on Node.js 22+ (managed by Firebase App Hosting buildpacks).
+#
+# Before deploying:
+#   1. Disable the public `r2.dev` dev URL on Cloudflare R2 bucket `tmcb-digital-store-production`.
+#   2. Create each commented Secret Manager secret below via:
+#        npx -y firebase-tools@latest apphosting:secrets:set <NAME> --project tmcb-ec772
+#   3. Keep ALLOW_LIVE_STRIPE set to "false" until controlled launch sign-off.
 
 runConfig:
   cpu: 1
@@ -31,6 +37,29 @@ env:
     value: "60"
     availability:
       - RUNTIME
+  - variable: PRIVATE_STORAGE_PROVIDER
+    value: s3
+    availability:
+      - RUNTIME
+  - variable: S3_BUCKET
+    value: tmcb-digital-store-production
+    availability:
+      - RUNTIME
+  - variable: S3_REGION
+    value: auto
+    availability:
+      - RUNTIME
+  # Account origin WITHOUT trailing bucket name; BUILD availability ensures next.config.ts
+  # includes this exact R2 origin in the Content-Security-Policy connect-src header.
+  - variable: S3_ENDPOINT
+    value: https://698174edfb518ad6d29ef84978141b1b.r2.cloudflarestorage.com
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: S3_FORCE_PATH_STYLE
+    value: "true"
+    availability:
+      - RUNTIME
   - variable: EMAIL_PROVIDER
     value: resend
     availability:
@@ -51,36 +80,48 @@ env:
     value: tailormadecoloringbook@gmail.com
     availability:
       - RUNTIME
-  # Uncomment and bind Cloud Secret Manager secrets only after owner approves Firebase setup:
+  - variable: STRIPE_PRODUCT_ID
+    value: prod_Vry5Mtvh3e3w4O
+    availability:
+      - RUNTIME
+  - variable: STRIPE_PRICE_ID
+    value: price_1UqE95FSDs6svZdEqIMs3AGl
+    availability:
+      - RUNTIME
+  - variable: ANALYTICS_ENABLED
+    value: "false"
+    availability:
+      - RUNTIME
+
+  # Secret Manager bindings (NO values in source control).
+  # Uncomment each block after creating the secret in project `tmcb-ec772`:
   # - variable: DATABASE_URL
   #   secret: DATABASE_URL
-  # - variable: STRIPE_SECRET_KEY
-  #   secret: STRIPE_SECRET_KEY
-  # - variable: STRIPE_PUBLISHABLE_KEY
-  #   secret: STRIPE_PUBLISHABLE_KEY
-  # - variable: STRIPE_WEBHOOK_SECRET
-  #   secret: STRIPE_WEBHOOK_SECRET
-  # - variable: STRIPE_PRODUCT_ID
-  #   secret: STRIPE_PRODUCT_ID
-  # - variable: STRIPE_PRICE_ID
-  #   secret: STRIPE_PRICE_ID
-  # - variable: RESEND_API_KEY
-  #   secret: RESEND_API_KEY
-  # - variable: ADMIN_PASSWORD_HASH
-  #   secret: ADMIN_PASSWORD_HASH
-  # - variable: ADMIN_SESSION_SECRET
-  #   secret: ADMIN_SESSION_SECRET
-  # - variable: DOWNLOAD_TOKEN_SECRET
-  #   secret: DOWNLOAD_TOKEN_SECRET
-  # - variable: PRIVATE_STORAGE_PROVIDER
-  #   value: s3   # Use Cloudflare R2 (zero egress) via S3_* secrets below
-  # - variable: S3_BUCKET
-  #   secret: S3_BUCKET
-  # - variable: S3_REGION
-  #   value: auto
-  # - variable: S3_ENDPOINT
-  #   secret: S3_ENDPOINT
+  #   availability: [RUNTIME]
   # - variable: S3_ACCESS_KEY_ID
   #   secret: S3_ACCESS_KEY_ID
+  #   availability: [RUNTIME]
   # - variable: S3_SECRET_ACCESS_KEY
   #   secret: S3_SECRET_ACCESS_KEY
+  #   availability: [RUNTIME]
+  # - variable: STRIPE_SECRET_KEY
+  #   secret: STRIPE_SECRET_KEY
+  #   availability: [RUNTIME]
+  # - variable: STRIPE_PUBLISHABLE_KEY
+  #   secret: STRIPE_PUBLISHABLE_KEY
+  #   availability: [RUNTIME]
+  # - variable: STRIPE_WEBHOOK_SECRET
+  #   secret: STRIPE_WEBHOOK_SECRET
+  #   availability: [RUNTIME]
+  # - variable: RESEND_API_KEY
+  #   secret: RESEND_API_KEY
+  #   availability: [RUNTIME]
+  # - variable: ADMIN_PASSWORD_HASH
+  #   secret: ADMIN_PASSWORD_HASH
+  #   availability: [RUNTIME]
+  # - variable: ADMIN_SESSION_SECRET
+  #   secret: ADMIN_SESSION_SECRET
+  #   availability: [RUNTIME]
+  # - variable: DOWNLOAD_TOKEN_SECRET
+  #   secret: DOWNLOAD_TOKEN_SECRET
+  #   availability: [RUNTIME]

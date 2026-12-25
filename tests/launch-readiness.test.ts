@@ -137,3 +137,50 @@ describe("Digital download Refund Policy page", () => {
     expect(success).toContain("/refunds");
   });
 });
+
+describe("Firebase App Hosting & Cloudflare R2 deployment package", () => {
+  it("configures apphosting.yaml with ALLOW_LIVE_STRIPE=false, clean R2 origin, and zero hardcoded secrets", () => {
+    const yaml = fs.readFileSync(path.resolve(process.cwd(), "apphosting.yaml"), "utf8");
+    const activeLines = yaml
+      .split(/\r?\n/)
+      .filter((line) => !line.trim().startsWith("#"))
+      .join("\n");
+    expect(activeLines).toContain("minInstances: 0");
+    expect(activeLines).toContain("maxInstances: 3");
+    expect(activeLines).toContain('value: "false"');
+    expect(activeLines).toContain("value: https://www.tailormadecoloringbook.com");
+    expect(activeLines).toContain("value: tmcb-digital-store-production");
+    expect(activeLines).toContain("value: https://698174edfb518ad6d29ef84978141b1b.r2.cloudflarestorage.com");
+    expect(activeLines).not.toContain("r2.dev");
+    expect(activeLines).not.toMatch(/sk_live_|rk_live_|sk_test_|whsec_|re_[A-Za-z0-9]{10,}|vercel_blob_rw_/);
+  });
+
+  it("generates R2 SigV4 presigned PUT/GET URLs without double-bucket paths even if endpoint includes bucket suffix", async () => {
+    const { S3PrivateStorage } = await import("@/lib/storage/private-storage");
+    const r2 = new S3PrivateStorage({
+      bucket: "tmcb-digital-store-production",
+      region: "auto",
+      endpoint: "https://698174edfb518ad6d29ef84978141b1b.r2.cloudflarestorage.com/tmcb-digital-store-production",
+      accessKeyId: "test_access_key_id",
+      secretAccessKey: "test_secret_access_key",
+    });
+
+    const putUrl = r2.createPresignedPutUrl("space-explorers/test.pdf", "application/pdf", 600);
+    expect(putUrl).toContain(
+      "https://698174edfb518ad6d29ef84978141b1b.r2.cloudflarestorage.com/tmcb-digital-store-production/space-explorers/test.pdf?"
+    );
+    expect(putUrl).not.toContain("/tmcb-digital-store-production/tmcb-digital-store-production/");
+    expect(putUrl).toContain("X-Amz-Expires=600");
+
+    const getUrl = r2.createPresignedGetUrl(
+      "space-explorers/test.pdf",
+      "space-explorers-digital-edition-44p.pdf",
+      "attachment",
+      120
+    );
+    expect(getUrl).toContain("X-Amz-Expires=120");
+    expect(getUrl).toContain("response-content-disposition=attachment");
+    expect(getUrl).toContain("response-content-type=application%2Fpdf");
+    expect(getUrl).not.toContain("/tmcb-digital-store-production/tmcb-digital-store-production/");
+  });
+});
