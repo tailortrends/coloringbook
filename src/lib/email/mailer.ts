@@ -57,8 +57,17 @@ export function renderPurchaseEmail(params: {
   supportEmail: string;
   expiryDays: number;
   maxDownloads: number;
+  refundPolicyUrl?: string;
 }): { subject: string; html: string; text: string } {
   const subject = `Your ${params.productTitle} Is Ready!`;
+  let derivedRefundUrl = params.refundPolicyUrl || "";
+  if (!derivedRefundUrl) {
+    try {
+      derivedRefundUrl = `${new URL(params.downloadPageUrl).origin}/refunds`;
+    } catch {
+      derivedRefundUrl = "https://www.tailormadecoloringbook.com/refunds";
+    }
+  }
   const body = `
     <h1 style="margin:0 0 12px;font-size:24px;color:#ffdb57;">Thank you for your purchase!</h1>
     <p style="margin:0 0 16px;">Your digital edition of <strong>${escapeHtml(params.productTitle)}</strong> is ready to download.</p>
@@ -73,6 +82,7 @@ export function renderPurchaseEmail(params: {
       <li>This is a digital PDF download. No physical book will be shipped.</li>
       <li>Open the file in any standard PDF reader and print only the pages you want.</li>
       <li>Your link stays active for up to ${params.expiryDays} days (${params.maxDownloads} downloads).</li>
+      <li>Sales are generally final after successful download. See our <a href="${escapeHtml(derivedRefundUrl)}" style="color:#5ce1f6;">Refund Policy</a>.</li>
     </ul>
     <p style="margin:0;font-size:13px;color:#9d96cb;">If you ever lose this link, visit our download recovery page anytime using your purchase email.</p>
   `;
@@ -85,6 +95,7 @@ export function renderPurchaseEmail(params: {
     "",
     "This is a digital PDF download. No physical book will be shipped.",
     `Your link stays active for up to ${params.expiryDays} days (${params.maxDownloads} downloads).`,
+    `Sales are generally final after successful download. Refund Policy: ${derivedRefundUrl}`,
     `Need help? Contact ${params.supportEmail}`,
   ].join("\n");
 

@@ -103,6 +103,8 @@ describe("Canonical domain consistency", () => {
       maxDownloads: 5,
     });
     expect(email.html).toContain("https://www.tailormadecoloringbook.com/download/tok123");
+    expect(email.html).toContain("https://www.tailormadecoloringbook.com/refunds");
+    expect(email.text).toContain("https://www.tailormadecoloringbook.com/refunds");
     expect(email.html).toContain("tailormadecoloringbook@gmail.com");
   });
 });
