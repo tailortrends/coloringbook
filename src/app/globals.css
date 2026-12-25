@@ -1020,7 +1020,7 @@ button, input, textarea, select { font: inherit; }
 }
 .kpi-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-dim); font-weight: 700; }
 .kpi-value { font-family: var(--font-display); font-size: 1.6rem; color: #fff; margin-top: 0.3rem; }
-.table-wrap { overflow-x: auto; }
+.table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
 .data-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
 .data-table th, .data-table td { padding: 0.58rem 0.52rem; border-bottom: 1px solid rgba(167, 155, 255, 0.14); text-align: left; }
 .data-table td:first-child { white-space: nowrap; }
@@ -1046,7 +1046,23 @@ button, input, textarea, select { font: inherit; }
 .admin-sub { font-size: 0.84rem; color: var(--text-muted); }
 .admin-note { font-size: 0.78rem; color: var(--text-dim); }
 .admin-time { font-size: 0.76rem; color: var(--text-dim); white-space: nowrap; }
-.admin-actor-note { font-size: 0.72rem; color: var(--text-dim); padding: 0.5rem 0.6rem 0; word-break: break-all; }
+.admin-actor-note {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.72rem;
+  color: var(--text-dim);
+  padding: 0.5rem 0.6rem 0;
+  min-width: 0;
+  word-break: normal;
+}
+.admin-actor-email {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
 .admin-link-btn { background: none; border: 0; color: var(--cyan); cursor: pointer; padding: 0; font-weight: 700; text-decoration: underline; }
 .admin-filter-row { display: flex; gap: 0.6rem; flex-wrap: wrap; }
 .admin-input {
@@ -1159,5 +1175,9 @@ button, input, textarea, select { font: inherit; }
   .btn-gold.btn-lg, .btn-glass.btn-lg {
     padding: 0.82rem 1.25rem;
     font-size: 0.95rem;
+  }
+  .data-table th, .data-table td {
+    padding: 0.45rem 0.4rem;
+    font-size: 0.78rem;
   }
 }

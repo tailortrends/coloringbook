@@ -125,11 +125,12 @@ export function StorefrontView({
         priceCents={product.priceCents}
         announcement={settings.announcementBanner}
         showTestBanner={showTestBanner}
+        ctaHref="#buy"
       />
 
       <main id="main-content">
         {/* SECTION 1: HERO */}
-        <section className="hero" aria-labelledby="hero-headline">
+        <section className="hero" id="buy" aria-labelledby="hero-headline">
           <div className="container hero-grid">
             <div className="hero-copy">
               <span className="hero-badge">✦ DIGITAL PRINTABLE COLORING &amp; ACTIVITY BOOK</span>

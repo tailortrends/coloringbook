@@ -58,7 +58,7 @@ export function renderPurchaseEmail(params: {
   expiryDays: number;
   maxDownloads: number;
 }): { subject: string; html: string; text: string } {
-  const subject = "Your Space Explorers Coloring Book Is Ready!";
+  const subject = `Your ${params.productTitle} Is Ready!`;
   const body = `
     <h1 style="margin:0 0 12px;font-size:24px;color:#ffdb57;">Thank you for your purchase!</h1>
     <p style="margin:0 0 16px;">Your digital edition of <strong>${escapeHtml(params.productTitle)}</strong> is ready to download.</p>

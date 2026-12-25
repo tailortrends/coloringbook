@@ -5,12 +5,14 @@ interface SiteHeaderProps {
   priceCents?: number;
   announcement?: string;
   showTestBanner?: boolean;
+  ctaHref?: string;
 }
 
 export function SiteHeader({
   priceCents = 699,
   announcement = "",
   showTestBanner = false,
+  ctaHref = "/products/space-explorers",
 }: SiteHeaderProps) {
   return (
     <>
@@ -38,7 +40,7 @@ export function SiteHeader({
             <Link href="/#faq">FAQ</Link>
           </nav>
 
-          <Link href="/products/space-explorers" className="btn-gold btn-sm">
+          <Link href={ctaHref} className="btn-gold btn-sm">
             Get PDF · {formatUsd(priceCents)}
           </Link>
         </div>

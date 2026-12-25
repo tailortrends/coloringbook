@@ -869,7 +869,12 @@ export function AdminDashboardClient() {
                   {label}
                 </button>
               ))}
-              <p className="admin-actor-note">Signed in as {adminEmail}</p>
+              <div className="admin-actor-note">
+                <span>Signed in as</span>
+                <span className="admin-actor-email" title={adminEmail}>
+                  {adminEmail}
+                </span>
+              </div>
             </aside>
 
             <section className="card-surface admin-main-panel">

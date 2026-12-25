@@ -122,6 +122,7 @@ export async function POST(request: Request) {
       success_url: `${env.PUBLIC_APP_URL}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${env.PUBLIC_APP_URL}/checkout/cancel`,
       customer_creation: "always",
+      client_reference_id: order.id,
       metadata: {
         orderId: order.id,
         orderNumber: order.orderNumber,
