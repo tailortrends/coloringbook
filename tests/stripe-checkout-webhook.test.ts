@@ -454,4 +454,154 @@ describe("Signed POST /api/webhooks/stripe across all 7 recommended events", () 
     expect(r7.status).toBe(200);
     expect((await getOrderById(o2.id))?.fulfillmentStatus).toBe("revoked");
   });
+
+  it("uses secondary book title in email_outbox subject, reconciles via client_reference_id, and ignores unrelated Railway events without spurious alerts", async () => {
+    const secondary = await createProduct({
+      slug: "forest-friends",
+      title: "Forest Friends Coloring Book",
+      subtitle: "Digital PDF",
+      description: "Woodland coloring scenes",
+      priceCents: 799,
+      status: "active",
+      coverImage: "/api/media/forest-friends/cover.png",
+    });
+    await seedReadyAsset(secondary.id, "forest-friends");
+
+    const order = await createPendingOrder({
+      productId: secondary.id,
+      amountSubtotal: 799,
+      currency: "usd",
+      stripeCheckoutSessionId: "cs_test_client_ref_only",
+      environment: "test",
+    });
+
+    // Reconcile using client_reference_id ONLY (no metadata.orderId)
+    const rPaid = await webhookPost(
+      signWebhookRequest({
+        id: "evt_wh_client_ref_only",
+        type: "checkout.session.completed",
+        livemode: false,
+        data: {
+          object: {
+            id: "cs_test_client_ref_only",
+            client_reference_id: order.id,
+            status: "complete",
+            payment_status: "paid",
+            currency: "usd",
+            amount_subtotal: 799,
+            amount_total: 799,
+            total_details: { amount_tax: 0 },
+            payment_intent: "pi_client_ref_1",
+            livemode: false,
+            metadata: {},
+            customer_details: { email: "forest-buyer@example.com" },
+          },
+        },
+      })
+    );
+    expect(rPaid.status).toBe(200);
+    expect((await getOrderById(order.id))?.paymentStatus).toBe("paid");
+
+    const outboxRow = getDb()
+      .prepare("SELECT subject FROM email_outbox WHERE order_id = ? AND email_type = 'purchase_confirmation'")
+      .get(order.id) as { subject: string } | undefined;
+    expect(outboxRow?.subject).toBe("Your Forest Friends Coloring Book Is Ready!");
+
+    // Unrelated events from coexisting Railway app (no matching storefront order)
+    const alertsBefore = (
+      getDb().prepare("SELECT COUNT(*) as c FROM operational_alerts").get() as { c: number }
+    ).c;
+    const entsBefore = (
+      getDb().prepare("SELECT COUNT(*) as c FROM download_entitlements").get() as { c: number }
+    ).c;
+
+    const rUnrelatedCheckout = await webhookPost(
+      signWebhookRequest({
+        id: "evt_railway_checkout_1",
+        type: "checkout.session.completed",
+        livemode: false,
+        data: {
+          object: {
+            id: "cs_test_railway_unrelated",
+            status: "complete",
+            payment_status: "paid",
+            currency: "usd",
+            amount_subtotal: 1999,
+            amount_total: 1999,
+            payment_intent: "pi_railway_1",
+            livemode: false,
+            metadata: { app: "tmcb-studio-v2" },
+          },
+        },
+      })
+    );
+    expect(rUnrelatedCheckout.status).toBe(200);
+
+    const rUnrelatedPartialRefund = await webhookPost(
+      signWebhookRequest({
+        id: "evt_railway_partial_refund_1",
+        type: "charge.refunded",
+        livemode: false,
+        data: {
+          object: {
+            id: "ch_railway_1",
+            payment_intent: "pi_railway_1",
+            refunded: false,
+            amount: 1999,
+            amount_refunded: 500,
+            currency: "usd",
+            status: "succeeded",
+          },
+        },
+      })
+    );
+    expect(rUnrelatedPartialRefund.status).toBe(200);
+
+    const rUnrelatedDispute = await webhookPost(
+      signWebhookRequest({
+        id: "evt_railway_dispute_1",
+        type: "charge.dispute.created",
+        livemode: false,
+        data: {
+          object: {
+            id: "dp_railway_1",
+            payment_intent: "pi_railway_1",
+            charge: "ch_railway_1",
+            amount: 1999,
+            currency: "usd",
+            status: "needs_response",
+          },
+        },
+      })
+    );
+    expect(rUnrelatedDispute.status).toBe(200);
+
+    const rUnrelatedDisputeClosed = await webhookPost(
+      signWebhookRequest({
+        id: "evt_railway_dispute_closed_1",
+        type: "charge.dispute.closed",
+        livemode: false,
+        data: {
+          object: {
+            id: "dp_railway_1",
+            payment_intent: "pi_railway_1",
+            charge: "ch_railway_1",
+            amount: 1999,
+            currency: "usd",
+            status: "won",
+          },
+        },
+      })
+    );
+    expect(rUnrelatedDisputeClosed.status).toBe(200);
+
+    const alertsAfter = (
+      getDb().prepare("SELECT COUNT(*) as c FROM operational_alerts").get() as { c: number }
+    ).c;
+    const entsAfter = (
+      getDb().prepare("SELECT COUNT(*) as c FROM download_entitlements").get() as { c: number }
+    ).c;
+    expect(alertsAfter).toBe(alertsBefore);
+    expect(entsAfter).toBe(entsBefore);
+  });
 });

@@ -44,8 +44,9 @@ export async function reconcileCheckoutSessionObject(
   source: "webhook" | "status_reconcile"
 ): Promise<ReconcileResult> {
   let order = await getOrderBySessionId(session.id);
-  if (!order && session.metadata?.orderId) {
-    const candidate = await getOrderById(session.metadata.orderId);
+  const refOrderId = session.metadata?.orderId || session.client_reference_id;
+  if (!order && refOrderId) {
+    const candidate = await getOrderById(refOrderId);
     if (candidate && (!candidate.stripeCheckoutSessionId || candidate.stripeCheckoutSessionId === session.id)) {
       order = candidate;
     }
@@ -133,7 +134,7 @@ export async function reconcileCheckoutSessionObject(
       idempotencyKey: `${order.id}:purchase_confirmation`,
       emailType: "purchase_confirmation",
       recipient: customerEmail,
-      subject: "Your Space Explorers Coloring Book Is Ready!",
+      subject: `Your ${productTitle} Is Ready!`,
       payloadBuilder: (rawToken, orderNumber) => {
         const tpl = renderPurchaseEmail({
           productTitle,

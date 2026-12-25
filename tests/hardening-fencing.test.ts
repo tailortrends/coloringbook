@@ -320,6 +320,17 @@ describe("Hardening regression suite (N-2 through N-13)", () => {
 
   it("N-4: records partial refund and dispute won/lost with operational alerts without silently auto-regranting", async () => {
     await seedActiveAsset();
+    const partialOrder = await createPendingOrder({
+      productId: INITIAL_PRODUCT_ID,
+      amountSubtotal: 699,
+      currency: "usd",
+      stripeCheckoutSessionId: "cs_test_partial_1",
+      environment: "test",
+    });
+    getDb()
+      .prepare("UPDATE orders SET stripe_payment_intent_id = ? WHERE id = ?")
+      .run("pi_partial_1", partialOrder.id);
+
     await processStripeWebhookEvent({
       id: "evt_partial_1",
       type: "charge.refunded",

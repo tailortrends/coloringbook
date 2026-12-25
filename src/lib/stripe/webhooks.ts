@@ -196,15 +196,15 @@ export async function processStripeWebhookEvent(
           if (settings.refundRevokesAccess) {
             await revokeEntitlementsForOrder(order.id);
           }
-        } else if (!isFullRefund) {
+        } else if (!isFullRefund && order) {
           // Policy: partial refunds are recorded + alerted for owner review; do not auto-revoke
-          // until owner decides partial-refund policy.
+          // until owner decides partial-refund policy. Ignore unrelated account charges.
           await createOperationalAlert({
             category: "partial_refund",
             severity: "warning",
             sourceId: event.id,
             message: `Partial refund (${refundedAmount} of ${amount} ${String(charge.currency || "").toUpperCase()}) recorded for manual review.`,
-            detail: { paymentIntentId: piId, orderId: order?.id ?? null },
+            detail: { paymentIntentId: piId, orderId: order.id },
           }).catch(() => {});
         }
         return finish(
@@ -239,14 +239,14 @@ export async function processStripeWebhookEvent(
           if (settings.refundRevokesAccess) {
             await revokeEntitlementsForOrder(order.id);
           }
+          await createOperationalAlert({
+            category: "dispute_opened",
+            severity: "high",
+            sourceId: event.id,
+            message: "Stripe dispute opened. Download access revoked per policy.",
+            detail: { paymentIntentId: piId, orderId: order.id, status: dispute.status },
+          }).catch(() => {});
         }
-        await createOperationalAlert({
-          category: "dispute_opened",
-          severity: "high",
-          sourceId: event.id,
-          message: "Stripe dispute opened. Download access revoked per policy.",
-          detail: { paymentIntentId: piId, orderId: order?.id ?? null, status: dispute.status },
-        }).catch(() => {});
         return finish("processed", "Dispute recorded.");
       }
 
@@ -275,22 +275,24 @@ export async function processStripeWebhookEvent(
         }
 
         const order = piId ? await getOrderByPaymentIntentId(piId) : null;
-        // Policy: lost disputes stay revoked; won/closed disputes do NOT silently auto-regrant
-        // access — raise an owner alert for explicit review & reissue if appropriate.
-        if (status === "lost" && order && settings.refundRevokesAccess) {
-          await updateOrderStatus(order.id, {
-            paymentStatus: "disputed",
-            fulfillmentStatus: "revoked",
-          });
-          await revokeEntitlementsForOrder(order.id);
+        if (order) {
+          // Policy: lost disputes stay revoked; won/closed disputes do NOT silently auto-regrant
+          // access — raise an owner alert for explicit review & reissue if appropriate.
+          if (status === "lost" && settings.refundRevokesAccess) {
+            await updateOrderStatus(order.id, {
+              paymentStatus: "disputed",
+              fulfillmentStatus: "revoked",
+            });
+            await revokeEntitlementsForOrder(order.id);
+          }
+          await createOperationalAlert({
+            category: "dispute_closed",
+            severity: status === "won" ? "info" : "high",
+            sourceId: event.id,
+            message: `Stripe dispute closed (${status || "unknown"}). Manual review required before changing customer access.`,
+            detail: { paymentIntentId: piId, orderId: order.id, status },
+          }).catch(() => {});
         }
-        await createOperationalAlert({
-          category: "dispute_closed",
-          severity: status === "won" ? "info" : "high",
-          sourceId: event.id,
-          message: `Stripe dispute closed (${status || "unknown"}). Manual review required before changing customer access.`,
-          detail: { paymentIntentId: piId, orderId: order?.id ?? null, status },
-        }).catch(() => {});
         return finish("processed", `Dispute closed (${status || "unknown"}) recorded.`);
       }
 
