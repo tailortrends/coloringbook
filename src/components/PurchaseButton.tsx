@@ -9,6 +9,7 @@ interface PurchaseButtonProps {
   priceFormatted: string;
   size?: "sm" | "md" | "lg";
   disabled?: boolean;
+  showRefundNote?: boolean;
 }
 
 export function PurchaseButton({
@@ -17,6 +18,7 @@ export function PurchaseButton({
   priceFormatted,
   size = "lg",
   disabled = false,
+  showRefundNote = true,
 }: PurchaseButtonProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,20 +66,22 @@ export function PurchaseButton({
       >
         {loading ? "Redirecting to Secure Checkout..." : `${label} — ${priceFormatted}`}
       </button>
-      <p
-        style={{
-          marginTop: "0.45rem",
-          fontSize: "0.78rem",
-          color: "var(--text-dim)",
-          lineHeight: 1.4,
-        }}
-      >
-        Downloads are generally non-refundable after successful download (
-        <Link href="/refunds" style={{ color: "var(--cyan)", textDecoration: "underline" }}>
-          Refund Policy
-        </Link>
-        ).
-      </p>
+      {showRefundNote && (
+        <p
+          style={{
+            marginTop: "0.45rem",
+            fontSize: "0.78rem",
+            color: "var(--text-dim)",
+            lineHeight: 1.4,
+          }}
+        >
+          Downloads are generally non-refundable after successful download (
+          <Link href="/refunds" style={{ color: "var(--cyan)", textDecoration: "underline" }}>
+            Refund Policy
+          </Link>
+          ).
+        </p>
+      )}
       {error && (
         <p className="checkout-error" role="alert" aria-live="assertive">
           {error}

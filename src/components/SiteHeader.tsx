@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AmazonPaperbackLink } from "@/components/AmazonPaperbackLink";
 import { formatUsd } from "@/lib/money";
 
 interface SiteHeaderProps {
@@ -40,9 +41,12 @@ export function SiteHeader({
             <Link href="/#faq">FAQ</Link>
           </nav>
 
-          <Link href={ctaHref} className="btn-gold btn-sm">
-            Get PDF · {formatUsd(priceCents)}
-          </Link>
+          <div className="nav-cta-group">
+            <AmazonPaperbackLink size="sm" />
+            <Link href={ctaHref} className="btn-gold btn-sm">
+              Get PDF · {formatUsd(priceCents)}
+            </Link>
+          </div>
         </div>
       </header>
     </>

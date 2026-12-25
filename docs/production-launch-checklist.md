@@ -6,7 +6,7 @@
 - [ ] Replace the TEST-ONLY placeholder PDF with the verified final digital edition via `/admin` → **Digital Assets**.
 - [ ] Verify exact page count, dimensions, line quality, and print a physical test sheet from the final PDF.
 - [ ] Confirm copyright & digital distribution rights for cover, interior art, character art, and lifestyle mockup.
-- [ ] Review and approve final copy for `/privacy`, `/terms`, `/license`, and `/refunds` (remove Draft banner once approved).
+- [ ] Review and approve final copy for `/privacy`, `/terms`, `/license`, and `/refunds` with counsel before live sales.
 - [ ] Confirm sales tax treatment for digital goods with a qualified tax advisor (Stripe Tax decision).
 
 ## 2. Production Infrastructure
@@ -16,17 +16,17 @@
 - [ ] Enable distributed rate limiting (e.g., Upstash Redis) and error monitoring (e.g., Sentry).
 
 ## 3. Domain & Email Authentication
-- [ ] Confirm canonical domain: `https://tailormadecoloringbook.com`.
+- [ ] Confirm canonical domain: `https://www.tailormadecoloringbook.com`.
 - [ ] Configure permanent `301` redirect from `tailormadecoloringbook.app` → `tailormadecoloringbook.com` (after owner approval).
 - [ ] Verify sending domain in Resend and add required **SPF**, **DKIM**, and **DMARC** DNS records on `tailormadecoloringbook.com`.
 - [ ] Test live email delivery to Gmail, Outlook, and Apple Mail.
 
 ## 4. Stripe Live Mode Activation (Explicit Approval Required)
 - [ ] Complete Stripe account verification for **Tailor Trends LLC**.
-- [ ] Create live webhook endpoint: `https://tailormadecoloringbook.com/api/webhooks/stripe`.
+- [ ] Create live webhook endpoint: `https://www.tailormadecoloringbook.com/api/webhooks/stripe`.
 - [ ] Set production environment variables:
   - `APP_ENV=production`
-  - `PUBLIC_APP_URL=https://tailormadecoloringbook.com`
+  - `PUBLIC_APP_URL=https://www.tailormadecoloringbook.com`
   - `ALLOW_LIVE_STRIPE=true`
   - `STRIPE_SECRET_KEY=sk_live_...`
   - `STRIPE_PUBLISHABLE_KEY=pk_live_...`

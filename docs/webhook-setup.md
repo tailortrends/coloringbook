@@ -25,6 +25,7 @@
 - `payment_intent.payment_failed` — records failure on pending order.
 - `charge.refunded` — marks order `refunded` and revokes active download links if `refundRevokesAccess` is enabled.
 - `charge.dispute.created` — marks order `disputed`.
+- `charge.dispute.closed` — records dispute closure and alerts the owner; a won dispute does not silently restore download access.
 
 ## Security Guarantees
 - Reads raw request body (`await request.text()`) for `stripe.webhooks.constructEvent`.

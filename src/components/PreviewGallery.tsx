@@ -1,16 +1,24 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { PreviewImageItem } from "@/lib/types";
 import { PurchaseButton } from "@/components/PurchaseButton";
+import { AmazonPaperbackLink } from "@/components/AmazonPaperbackLink";
 
 interface PreviewGalleryProps {
   items: PreviewImageItem[];
   productId: string;
   priceFormatted: string;
+  purchaseDisabled?: boolean;
 }
 
-export function PreviewGallery({ items, productId, priceFormatted }: PreviewGalleryProps) {
+export function PreviewGallery({
+  items,
+  productId,
+  priceFormatted,
+  purchaseDisabled = false,
+}: PreviewGalleryProps) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -72,66 +80,74 @@ export function PreviewGallery({ items, productId, priceFormatted }: PreviewGall
         })}
       </div>
 
-      {activeItem && activeIndex !== null && (
-        <div
-          className="modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="lightbox-title"
-          aria-describedby="lightbox-desc"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setActiveIndex(null);
-          }}
-        >
-          <div className="modal-panel">
-            <button
-              ref={closeBtnRef}
-              type="button"
-              className="modal-close"
-              onClick={() => setActiveIndex(null)}
-              aria-label="Close preview lightbox"
+      {activeItem && activeIndex !== null && typeof document !== "undefined"
+        ? createPortal(
+            <div
+              className="modal-backdrop"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="lightbox-title"
+              aria-describedby="lightbox-desc"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setActiveIndex(null);
+              }}
             >
-              ×
-            </button>
+              <div className="modal-panel">
+                <button
+                  ref={closeBtnRef}
+                  type="button"
+                  className="modal-close"
+                  onClick={() => setActiveIndex(null)}
+                  aria-label="Close preview lightbox"
+                >
+                  ×
+                </button>
 
-            <div className="lightbox-stage">
-              <button
-                type="button"
-                className="lightbox-nav prev"
-                onClick={() => setActiveIndex((activeIndex - 1 + items.length) % items.length)}
-                aria-label="Previous preview page"
-              >
-                ‹
-              </button>
-              <img src={activeItem.src} alt={activeItem.alt} />
-              <button
-                type="button"
-                className="lightbox-nav next"
-                onClick={() => setActiveIndex((activeIndex + 1) % items.length)}
-                aria-label="Next preview page"
-              >
-                ›
-              </button>
-            </div>
+                <div className="lightbox-stage">
+                  <button
+                    type="button"
+                    className="lightbox-nav prev"
+                    onClick={() => setActiveIndex((activeIndex - 1 + items.length) % items.length)}
+                    aria-label="Previous preview page"
+                  >
+                    ‹
+                  </button>
+                  <img src={activeItem.src} alt={activeItem.alt} />
+                  <button
+                    type="button"
+                    className="lightbox-nav next"
+                    onClick={() => setActiveIndex((activeIndex + 1) % items.length)}
+                    aria-label="Next preview page"
+                  >
+                    ›
+                  </button>
+                </div>
 
-            <div className="lightbox-caption">
-              <div>
-                <span className="lightbox-counter">
-                  {activeIndex + 1} / {items.length} • LOW-RES PREVIEW
-                </span>
-                <h3 id="lightbox-title">{activeItem.title}</h3>
-                <p id="lightbox-desc">{activeItem.caption}</p>
+                <div className="lightbox-caption">
+                  <div>
+                    <span className="lightbox-counter">
+                      {activeIndex + 1} / {items.length} • LOW-RES PREVIEW
+                    </span>
+                    <h3 id="lightbox-title">{activeItem.title}</h3>
+                    <p id="lightbox-desc">{activeItem.caption}</p>
+                  </div>
+                  <div className="hero-actions">
+                    <PurchaseButton
+                      productId={productId}
+                      label="Get Full PDF"
+                      priceFormatted={priceFormatted}
+                      size="sm"
+                      disabled={purchaseDisabled}
+                      showRefundNote={false}
+                    />
+                    <AmazonPaperbackLink size="sm" />
+                  </div>
+                </div>
               </div>
-              <PurchaseButton
-                productId={productId}
-                label="Get Full PDF"
-                priceFormatted={priceFormatted}
-                size="sm"
-              />
-            </div>
-          </div>
-        </div>
-      )}
+            </div>,
+            document.body
+          )
+        : null}
     </>
   );
 }

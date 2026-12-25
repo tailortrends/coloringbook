@@ -60,6 +60,41 @@ export class ConfigValidationError extends Error {
   }
 }
 
+export function isNextBuildPhase(): boolean {
+  const phase = process.env.NEXT_PHASE || "";
+  return phase === "phase-production-build" || phase === "phase-export";
+}
+
+export function getBuildSafePublicAppUrl(): string {
+  const inferred =
+    process.env.PUBLIC_APP_URL ||
+    (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "http://localhost:3000");
+  return inferred.replace(/\/+$/, "");
+}
+
+export function isBuildSafeStagingOrPreview(): boolean {
+  const vercelEnv = process.env.VERCEL_ENV || null;
+  const appEnv =
+    process.env.APP_ENV ||
+    (vercelEnv === "production"
+      ? "production"
+      : vercelEnv === "preview"
+        ? "staging"
+        : process.env.NODE_ENV === "test"
+          ? "test"
+          : "development");
+  return appEnv !== "production" || vercelEnv === "preview";
+}
+
+export function isPublicR2DevHost(endpoint: string): boolean {
+  try {
+    const host = new URL(endpoint).hostname.toLowerCase();
+    return host === "r2.dev" || host.endsWith(".r2.dev");
+  } catch {
+    return false;
+  }
+}
+
 export function isPlaceholderValue(value: string): boolean {
   const v = (value || "").trim().toLowerCase();
   if (!v) return false;
@@ -181,33 +216,52 @@ export function getEnv(): AppEnv {
     vercelEnv,
   };
 
-  if (data.APP_ENV === "production") {
-    if (isPlaceholderValue(data.DOWNLOAD_TOKEN_SECRET) || data.DOWNLOAD_TOKEN_SECRET.length < 32) {
-      throw new ConfigValidationError(
-        "DOWNLOAD_TOKEN_SECRET must be a strong non-placeholder secret (32+ chars) in production."
-      );
-    }
-    if (isPlaceholderValue(data.ADMIN_SESSION_SECRET) || data.ADMIN_SESSION_SECRET.length < 32) {
-      throw new ConfigValidationError(
-        "ADMIN_SESSION_SECRET must be a strong non-placeholder secret (32+ chars) in production."
-      );
-    }
-    if (!isPostgresConfigured(envObj)) {
-      throw new ConfigValidationError(
-        "DATABASE_URL (PostgreSQL) is required in production. SQLite fallback is disabled in production."
-      );
-    }
-    if (data.PRIVATE_STORAGE_PROVIDER === "local") {
-      throw new ConfigValidationError(
-        "Persistent private object storage (s3 or vercel_blob) is required in production."
-      );
-    }
+  // Build-time evaluation (including APP_ENV=production in apphosting.yaml) must not
+  // require runtime-only secrets. Full fail-closed checks still run at server runtime.
+  if (data.APP_ENV === "production" && !isNextBuildPhase()) {
+    assertProductionRuntimeConfig(envObj);
   }
 
   return envObj;
 }
 
+export function assertProductionRuntimeConfig(env: AppEnv): void {
+  if (isPlaceholderValue(env.DOWNLOAD_TOKEN_SECRET) || env.DOWNLOAD_TOKEN_SECRET.length < 32) {
+    throw new ConfigValidationError(
+      "DOWNLOAD_TOKEN_SECRET must be a strong non-placeholder secret (32+ chars) in production."
+    );
+  }
+  if (isPlaceholderValue(env.ADMIN_SESSION_SECRET) || env.ADMIN_SESSION_SECRET.length < 32) {
+    throw new ConfigValidationError(
+      "ADMIN_SESSION_SECRET must be a strong non-placeholder secret (32+ chars) in production."
+    );
+  }
+  if (!isPostgresConfigured(env)) {
+    throw new ConfigValidationError(
+      "DATABASE_URL (PostgreSQL) is required in production. SQLite fallback is disabled in production."
+    );
+  }
+  if (env.PRIVATE_STORAGE_PROVIDER === "local") {
+    throw new ConfigValidationError(
+      "Persistent private object storage (s3 or vercel_blob) is required in production."
+    );
+  }
+  if (env.PRIVATE_STORAGE_PROVIDER === "s3" && !isS3StorageConfigured(env)) {
+    throw new ConfigValidationError(
+      "PRIVATE_STORAGE_PROVIDER=s3 requires a private S3/R2 bucket, HTTPS endpoint, and valid access credentials. Refusing to fall back to local disk storage."
+    );
+  }
+  if (env.PRIVATE_STORAGE_PROVIDER === "vercel_blob" && !isVercelBlobConfigured(env)) {
+    throw new ConfigValidationError(
+      "PRIVATE_STORAGE_PROVIDER=vercel_blob requires a valid BLOB_READ_WRITE_TOKEN. Refusing to fall back to local disk storage."
+    );
+  }
+}
+
 export function getPublicAppUrl(): string {
+  if (isNextBuildPhase()) {
+    return getBuildSafePublicAppUrl();
+  }
   return getEnv().PUBLIC_APP_URL;
 }
 
@@ -218,6 +272,9 @@ export function isPostgresConfigured(env?: AppEnv): boolean {
 }
 
 export function isStagingOrPreview(env?: AppEnv): boolean {
+  if (!env && isNextBuildPhase()) {
+    return isBuildSafeStagingOrPreview();
+  }
   const e = env || getEnv();
   return e.APP_ENV !== "production" || e.vercelEnv === "preview";
 }
@@ -240,13 +297,18 @@ export function getRuntimeEnvironmentLabel(checkoutEnabled = true): string {
 
 export function isS3StorageConfigured(env?: AppEnv): boolean {
   const e = env || getEnv();
+  const endpoint = e.S3_ENDPOINT.trim();
   return Boolean(
     e.PRIVATE_STORAGE_PROVIDER === "s3" &&
       e.S3_BUCKET.trim() &&
+      endpoint &&
+      !isPublicR2DevHost(endpoint) &&
       e.S3_ACCESS_KEY_ID.trim() &&
       e.S3_SECRET_ACCESS_KEY.trim() &&
       !isPlaceholderValue(e.S3_ACCESS_KEY_ID) &&
-      !isPlaceholderValue(e.S3_SECRET_ACCESS_KEY)
+      !isPlaceholderValue(e.S3_SECRET_ACCESS_KEY) &&
+      !isPlaceholderValue(e.S3_BUCKET) &&
+      !isPlaceholderValue(endpoint)
   );
 }
 

@@ -242,7 +242,7 @@ export async function buildSystemHealthReport(): Promise<{
     category: "legal_owner",
     status: legalRoutesExist ? "requires_owner_action" : "missing",
     detail: legalRoutesExist
-      ? "Draft pages exist (/privacy, /terms, /license, /refunds) — pending owner & legal approval."
+      ? "Legal pages exist (/privacy, /terms, /license, /refunds). Owner and attorney review is still recommended before live sales."
       : "One or more legal route files are missing.",
   });
 

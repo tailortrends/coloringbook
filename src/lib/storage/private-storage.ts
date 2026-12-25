@@ -2,7 +2,14 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { del, get as blobGet, head as blobHead, issueSignedToken, presignUrl, put as blobPut } from "@vercel/blob";
-import { getEnv, isS3StorageConfigured, isVercelBlobConfigured } from "@/lib/env";
+import {
+  ConfigValidationError,
+  getEnv,
+  isPlaceholderValue,
+  isPublicR2DevHost,
+  isS3StorageConfigured,
+  isVercelBlobConfigured,
+} from "@/lib/env";
 
 export interface PrivateObjectMetadata {
   exists: boolean;
@@ -336,15 +343,35 @@ export class S3PrivateStorage implements PrivateStorageProvider {
     const env = getEnv();
     this.bucket = (config?.bucket || env.S3_BUCKET).trim();
     this.region = (config?.region || env.S3_REGION || "auto").trim();
-    const endpointRaw =
-      (config?.endpoint || env.S3_ENDPOINT).trim() ||
-      `https://s3.${this.region}.amazonaws.com`;
-    this.endpointUrl = new URL(endpointRaw);
+    const endpointRaw = (config?.endpoint || env.S3_ENDPOINT).trim();
     this.accessKeyId = (config?.accessKeyId || env.S3_ACCESS_KEY_ID).trim();
     this.secretAccessKey = (config?.secretAccessKey || env.S3_SECRET_ACCESS_KEY).trim();
 
-    if (!this.bucket || !this.accessKeyId || !this.secretAccessKey) {
-      throw new Error("S3/R2 private storage credentials are incomplete.");
+    if (!this.bucket || !endpointRaw || !this.accessKeyId || !this.secretAccessKey) {
+      throw new ConfigValidationError(
+        "S3/R2 private storage configuration is incomplete. Bucket, endpoint, access key, and secret are required."
+      );
+    }
+    if (
+      isPlaceholderValue(this.accessKeyId) ||
+      isPlaceholderValue(this.secretAccessKey) ||
+      isPlaceholderValue(this.bucket) ||
+      isPlaceholderValue(endpointRaw)
+    ) {
+      throw new ConfigValidationError(
+        "S3/R2 private storage credentials are placeholders and cannot be used."
+      );
+    }
+    if (isPublicR2DevHost(endpointRaw)) {
+      throw new ConfigValidationError(
+        "Public r2.dev URLs cannot be used for private PDF storage. Use the private R2 S3 API endpoint."
+      );
+    }
+
+    try {
+      this.endpointUrl = new URL(endpointRaw);
+    } catch {
+      throw new ConfigValidationError("S3/R2 private storage endpoint is not a valid URL.");
     }
   }
 
@@ -547,11 +574,30 @@ export class S3PrivateStorage implements PrivateStorageProvider {
 export function getPrivateStorage(overrideDir?: string): PrivateStorageProvider {
   if (overrideDir) return new LocalPrivateStorage(overrideDir);
   const env = getEnv();
-  if (isVercelBlobConfigured(env)) {
+
+  if (env.PRIVATE_STORAGE_PROVIDER === "vercel_blob") {
+    if (!isVercelBlobConfigured(env)) {
+      throw new ConfigValidationError(
+        "PRIVATE_STORAGE_PROVIDER=vercel_blob is set but BLOB_READ_WRITE_TOKEN is missing or invalid."
+      );
+    }
     return new VercelBlobPrivateStorage();
   }
-  if (isS3StorageConfigured(env)) {
+
+  if (env.PRIVATE_STORAGE_PROVIDER === "s3") {
+    if (!isS3StorageConfigured(env)) {
+      throw new ConfigValidationError(
+        "PRIVATE_STORAGE_PROVIDER=s3 is set but R2/S3 credentials, bucket, or endpoint are missing or invalid. Refusing to fall back to local disk storage."
+      );
+    }
     return new S3PrivateStorage();
   }
+
+  if (env.APP_ENV === "production") {
+    throw new ConfigValidationError(
+      "Persistent private object storage is required in production. Local disk fallback is disabled."
+    );
+  }
+
   return new LocalPrivateStorage();
 }

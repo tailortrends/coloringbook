@@ -16,8 +16,8 @@ export async function LegalPageShell({
       <main id="main-content" className="page-shell">
         <div className="container narrow">
           <article className="card-surface legal-prose">
-            <span className="draft-pill">Draft — Pending Owner &amp; Legal Review</span>
             <h1>{title}</h1>
+            <p className="legal-updated">Last updated: December 25, 2026</p>
             {children}
           </article>
         </div>

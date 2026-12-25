@@ -278,6 +278,7 @@ describe("System health & audit logs", () => {
     process.env.APP_ENV = "production";
     process.env.DATABASE_URL = "postgres://user:pass@localhost:5432/db";
     process.env.PRIVATE_STORAGE_PROVIDER = "vercel_blob";
+    process.env.BLOB_READ_WRITE_TOKEN = "vercel_blob_rw_mock_token_123456";
     process.env.STRIPE_SECRET_KEY = "";
     process.env.DOWNLOAD_TOKEN_SECRET = "p".repeat(40);
     process.env.ADMIN_SESSION_SECRET = "q".repeat(40);

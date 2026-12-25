@@ -97,6 +97,22 @@ export async function POST(
   // Opportunistically mark expired pending upload intents
   await cleanupExpiredUploadIntents().catch(() => {});
 
+  if (
+    (env.PRIVATE_STORAGE_PROVIDER === "s3" && !isS3StorageConfigured(env)) ||
+    (env.PRIVATE_STORAGE_PROVIDER === "vercel_blob" && !isVercelBlobConfigured(env))
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "Private object storage is selected but credentials or bucket configuration are incomplete. Uploads are blocked until storage is configured.",
+        code: "STORAGE_NOT_CONFIGURED",
+        diagnosticId: diagId,
+        activeAssetChanged: false,
+      },
+      { status: 503 }
+    );
+  }
+
   // If persistent private storage (Vercel Private Blob or S3/R2) is configured,
   // issue a narrowly scoped short-lived presigned PUT URL so large PDFs upload directly.
   if (isVercelBlobConfigured(env) || isS3StorageConfigured(env)) {

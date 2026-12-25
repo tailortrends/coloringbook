@@ -17,6 +17,7 @@
    STRIPE_PUBLISHABLE_KEY=pk_test_...
    ```
 3. (Optional) Create a one-time product/price in Stripe Test Mode for `$6.99 USD` (`699` cents) and paste `STRIPE_PRODUCT_ID` / `STRIPE_PRICE_ID`. If left blank, checkout securely uses inline `price_data` built from the **authoritative DB price (`699` cents)**.
+4. Do **not** put live Product/Price IDs in pre-launch config while `ALLOW_LIVE_STRIPE=false`. Live IDs cannot be used with test keys. The live account currently has two Space Explorers products; the owner must choose one pair before switching to live. Paperback purchases stay on Amazon and never go through Stripe Checkout.
 4. Do NOT enable Stripe Tax automatically; review digital-product tax obligations for your jurisdiction first (see `docs/owner-decisions.md`).
 
 ## Official Stripe Test Cards

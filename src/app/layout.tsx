@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { getPublicAppUrl, isStagingOrPreview } from "@/lib/env";
+import { getBuildSafePublicAppUrl, isBuildSafeStagingOrPreview } from "@/lib/env";
 
-const baseUrl = getPublicAppUrl();
+const baseUrl = getBuildSafePublicAppUrl();
 
 export const metadata: Metadata = {
   metadataBase: new URL(baseUrl),
@@ -11,8 +11,8 @@ export const metadata: Metadata = {
     template: "%s | TailorMade Coloring Book",
   },
   description:
-    "Printable digital PDF coloring and activity book: Space Explorers: The Great Cosmic Adventure. $6.99 USD instant digital download. No physical product shipped.",
-  robots: isStagingOrPreview()
+    "Printable coloring and activity book: Space Explorers: The Great Cosmic Adventure. $6.99 USD instant PDF download, or buy the paperback on Amazon.",
+  robots: isBuildSafeStagingOrPreview()
     ? { index: false, follow: false }
     : { index: true, follow: true },
   openGraph: {

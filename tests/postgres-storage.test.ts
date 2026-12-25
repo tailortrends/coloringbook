@@ -70,6 +70,7 @@ describe("Postgres readiness, placeholders & hardening unit tests", () => {
     expect(() => getEnv()).toThrow(ConfigValidationError);
 
     process.env.PRIVATE_STORAGE_PROVIDER = "vercel_blob";
+    process.env.BLOB_READ_WRITE_TOKEN = "vercel_blob_rw_mock_token_123456";
     expect(getEnv().APP_ENV).toBe("production");
   });
 

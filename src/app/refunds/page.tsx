@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
 import { LegalPageShell } from "@/components/LegalPageShell";
+import { AMAZON_PAPERBACK_URL } from "@/lib/amazon";
+
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Digital Download Refund & Returns Policy",
@@ -14,18 +17,11 @@ export default function RefundsPage() {
         <strong>TailorMade Coloring Book</strong> — Operated by{" "}
         <strong>Tailor Trends LLC</strong>
       </p>
-      <p>
-        <em>
-          Notice: This is a practical draft, not a determination that it satisfies every
-          jurisdiction. Have it reviewed before relying on it legally.
-        </em>
-      </p>
 
       <h2>Digital products</h2>
       <p>
-        All products sold through TailorMade Coloring Book are digital downloads unless
-        expressly stated otherwise. No physical product will be shipped for digital
-        purchases.
+        Digital products sold through this TailorMade Coloring Book storefront are instant PDF downloads
+        unless expressly stated otherwise. No physical product will be shipped for digital purchases.
       </p>
 
       <h2>Refunds and returns</h2>
@@ -56,6 +52,16 @@ export default function RefundsPage() {
       <p>
         If you believe you have accidentally been charged more than once for the same
         order, please contact us so we can investigate.
+      </p>
+
+      <h2>Paperback purchases</h2>
+      <p>
+        Paperback orders placed on Amazon are not processed by this storefront. Paperback refunds and
+        returns follow Amazon’s policies. The Amazon listing is{" "}
+        <a href={AMAZON_PAPERBACK_URL} target="_blank" rel="noopener noreferrer" style={{ color: "var(--cyan)" }}>
+          {AMAZON_PAPERBACK_URL}
+        </a>
+        .
       </p>
 
       <h2>Personal-use license</h2>

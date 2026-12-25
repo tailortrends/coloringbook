@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-24
 **Repository:** `https://github.com/tailortrends/coloringbook.git`
-**Local Directory:** `/Users/shyamtailor/Desktop/Projects/coloringbook/01-cosmic-adventure-tailor-trends`
+**Local Directory:** repository root (`tailortrends/coloringbook`)
 **Base Commit:** `a922789` (`main`)
 **Implementation Branch:** `feature/digital-download-store`
 

@@ -123,7 +123,8 @@ describe("Digital download Refund Policy page", () => {
     expect(src).toContain("Personal-use license");
     expect(src).toContain("tailormadecoloringbook@gmail.com");
     expect(src).toContain("does not limit any consumer rights that cannot lawfully be excluded");
-    expect(src).toContain("Have it reviewed before relying on it legally");
+    expect(src).not.toContain("Have it reviewed before relying on it legally");
+    expect(src).not.toContain("Draft — Pending Owner");
 
     const storefront = fs.readFileSync(path.resolve(process.cwd(), "src/components/StorefrontView.tsx"), "utf8");
     expect(storefront).toContain("/refunds");
@@ -153,6 +154,10 @@ describe("Firebase App Hosting & Cloudflare R2 deployment package", () => {
     expect(activeLines).toContain("value: https://www.tailormadecoloringbook.com");
     expect(activeLines).toContain("value: tmcb-digital-store-production");
     expect(activeLines).toContain("value: https://698174edfb518ad6d29ef84978141b1b.r2.cloudflarestorage.com");
+    expect(activeLines).toContain("tmcb-a3907");
+    expect(activeLines).not.toContain("tmcb-ec772");
+    expect(activeLines).not.toContain("prod_Vry5Mtvh3e3w4O");
+    expect(activeLines).not.toContain("price_1UqE95FSDs6svZdEqIMs3AGl");
     expect(activeLines).not.toContain("r2.dev");
     expect(activeLines).not.toMatch(/sk_live_|rk_live_|sk_test_|whsec_|re_[A-Za-z0-9]{10,}|vercel_blob_rw_/);
   });

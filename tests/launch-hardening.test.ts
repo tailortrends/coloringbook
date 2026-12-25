@@ -1,0 +1,341 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: () => undefined,
+  }),
+}));
+import {
+  ConfigValidationError,
+  LiveStripeGuardError,
+  getBuildSafePublicAppUrl,
+  getEnv,
+  isNextBuildPhase,
+} from "@/lib/env";
+import { AMAZON_PAPERBACK_URL } from "@/lib/amazon";
+import { getPrivateStorage, S3PrivateStorage } from "@/lib/storage/private-storage";
+import { closeDbForTests, getDb, INITIAL_PRODUCT_ID } from "@/lib/db/schema";
+import {
+  createDigitalAsset,
+  createPendingOrder,
+  issueEntitlementForOrder,
+} from "@/lib/db/repository";
+import { validateDownloadToken } from "@/lib/download/service";
+import { GET as downloadGet } from "@/app/api/download/[token]/route";
+import { POST as uploadUrlPost } from "@/app/api/admin/products/[id]/assets/upload-url/route";
+import { POST as checkoutPost } from "@/app/api/checkout/session/route";
+
+const ORIG_ENV = { ...process.env };
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tmcb-launch-hardening-"));
+const dbFile = path.join(tmpRoot, "hardening.sqlite");
+
+function restoreEnv() {
+  process.env = { ...ORIG_ENV };
+}
+
+function setProdRuntimeBase(overrides: Record<string, string> = {}) {
+  process.env.APP_ENV = "production";
+  process.env.PUBLIC_APP_URL = "https://www.tailormadecoloringbook.com";
+  process.env.DATABASE_URL = "postgresql://user:pass@ep-example.us-east-1.aws.neon.tech/prod";
+  process.env.DOWNLOAD_TOKEN_SECRET = "d".repeat(40);
+  process.env.ADMIN_SESSION_SECRET = "a".repeat(40);
+  process.env.ALLOW_LIVE_STRIPE = "false";
+  process.env.STRIPE_SECRET_KEY = "";
+  process.env.STRIPE_PUBLISHABLE_KEY = "";
+  delete process.env.NEXT_PHASE;
+  Object.assign(process.env, overrides);
+}
+
+beforeEach(() => {
+  restoreEnv();
+  closeDbForTests();
+  if (fs.existsSync(dbFile)) fs.unlinkSync(dbFile);
+  process.env.APP_ENV = "test";
+  process.env.ALLOW_LIVE_STRIPE = "false";
+  process.env.DATABASE_URL = "";
+  process.env.PRIVATE_STORAGE_PROVIDER = "local";
+  process.env.SQLITE_DB_PATH = dbFile;
+  process.env.PRIVATE_STORAGE_DIR = path.join(tmpRoot, "private-storage");
+  process.env.DOWNLOAD_TOKEN_SECRET = "test-download-secret-1234567890";
+  process.env.ADMIN_SESSION_SECRET = "test-admin-secret-1234567890";
+  process.env.STRIPE_SECRET_KEY = "sk_test_dummy_for_unit_tests";
+  getDb(dbFile);
+});
+
+afterEach(() => {
+  restoreEnv();
+});
+
+describe("Firebase build/runtime secret separation", () => {
+  it("allows next build with APP_ENV=production without runtime-only secrets", () => {
+    process.env.APP_ENV = "production";
+    process.env.NEXT_PHASE = "phase-production-build";
+    process.env.PUBLIC_APP_URL = "https://www.tailormadecoloringbook.com";
+    process.env.DATABASE_URL = "";
+    process.env.PRIVATE_STORAGE_PROVIDER = "s3";
+    process.env.S3_BUCKET = "";
+    process.env.S3_ENDPOINT = "https://698174edfb518ad6d29ef84978141b1b.r2.cloudflarestorage.com";
+    process.env.S3_ACCESS_KEY_ID = "";
+    process.env.S3_SECRET_ACCESS_KEY = "";
+    process.env.DOWNLOAD_TOKEN_SECRET = "dev-only-download-secret-change-in-production";
+    process.env.ADMIN_SESSION_SECRET = "dev-only-admin-session-secret-change-in-production";
+    process.env.ALLOW_LIVE_STRIPE = "false";
+
+    expect(isNextBuildPhase()).toBe(true);
+    expect(getEnv().APP_ENV).toBe("production");
+    expect(getBuildSafePublicAppUrl()).toBe("https://www.tailormadecoloringbook.com");
+  });
+
+  it("still fail-closes at production runtime when secrets, database, or storage are missing", () => {
+    setProdRuntimeBase({
+      PRIVATE_STORAGE_PROVIDER: "s3",
+      S3_BUCKET: "tmcb-digital-store-production",
+      S3_ENDPOINT: "https://698174edfb518ad6d29ef84978141b1b.r2.cloudflarestorage.com",
+    });
+    expect(() => getEnv()).toThrow(ConfigValidationError);
+
+    setProdRuntimeBase({
+      DATABASE_URL: "",
+      PRIVATE_STORAGE_PROVIDER: "s3",
+      S3_BUCKET: "tmcb-digital-store-production",
+      S3_ENDPOINT: "https://698174edfb518ad6d29ef84978141b1b.r2.cloudflarestorage.com",
+      S3_ACCESS_KEY_ID: "real_looking_access_key",
+      S3_SECRET_ACCESS_KEY: "real_looking_secret_key",
+    });
+    expect(() => getEnv()).toThrow(/DATABASE_URL/);
+  });
+
+  it("does not call getEnv during root layout module evaluation", () => {
+    const layout = fs.readFileSync(path.resolve(process.cwd(), "src/app/layout.tsx"), "utf8");
+    expect(layout).toContain("getBuildSafePublicAppUrl");
+    expect(layout).not.toContain("getPublicAppUrl");
+    expect(layout).not.toContain("getEnv(");
+
+    for (const route of ["privacy", "terms", "license", "refunds"]) {
+      const src = fs.readFileSync(path.resolve(process.cwd(), `src/app/${route}/page.tsx`), "utf8");
+      expect(src).toContain('export const dynamic = "force-dynamic"');
+    }
+  });
+});
+
+describe("Production R2/S3 fail-closed behavior", () => {
+  it("throws when PRIVATE_STORAGE_PROVIDER=s3 and credentials are missing", () => {
+    setProdRuntimeBase({
+      PRIVATE_STORAGE_PROVIDER: "s3",
+      S3_BUCKET: "tmcb-digital-store-production",
+      S3_ENDPOINT: "https://698174edfb518ad6d29ef84978141b1b.r2.cloudflarestorage.com",
+      S3_ACCESS_KEY_ID: "",
+      S3_SECRET_ACCESS_KEY: "",
+    });
+    expect(() => getEnv()).toThrow(/R2\/S3|credentials|local disk/i);
+    expect(() => getPrivateStorage()).toThrow(ConfigValidationError);
+  });
+
+  it("never silently falls back to local storage when s3 is selected", () => {
+    process.env.APP_ENV = "test";
+    process.env.PRIVATE_STORAGE_PROVIDER = "s3";
+    process.env.S3_BUCKET = "tmcb-digital-store-production";
+    process.env.S3_ENDPOINT = "";
+    process.env.S3_ACCESS_KEY_ID = "";
+    process.env.S3_SECRET_ACCESS_KEY = "";
+    expect(() => getPrivateStorage()).toThrow(/s3|R2|credentials|endpoint/i);
+  });
+
+  it("rejects public r2.dev endpoints and placeholder credentials", () => {
+    expect(
+      () =>
+        new S3PrivateStorage({
+          bucket: "tmcb-digital-store-production",
+          region: "auto",
+          endpoint: "https://pub-example.r2.dev",
+          accessKeyId: "real_looking_access_key",
+          secretAccessKey: "real_looking_secret_key",
+        })
+    ).toThrow(/r2\.dev/);
+
+    expect(
+      () =>
+        new S3PrivateStorage({
+          bucket: "tmcb-digital-store-production",
+          region: "auto",
+          endpoint: "https://698174edfb518ad6d29ef84978141b1b.r2.cloudflarestorage.com",
+          accessKeyId: "replace_me",
+          secretAccessKey: "replace_me",
+        })
+    ).toThrow(/placeholder/i);
+  });
+});
+
+describe("Private upload/download authorization and entitlement checks", () => {
+  it("rejects unauthenticated admin upload-url requests", async () => {
+    const res = await uploadUrlPost(
+      new Request("http://localhost:3000/api/admin/products/space-explorers-digital/assets/upload-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "http://localhost:3000" },
+        body: JSON.stringify({
+          filename: "book.pdf",
+          contentType: "application/pdf",
+          sizeBytes: 1234,
+        }),
+      }),
+      { params: Promise.resolve({ id: INITIAL_PRODUCT_ID }) }
+    );
+    expect(res.status).toBe(401);
+  });
+
+  it("denies download when the token is missing, unpaid, or unknown", async () => {
+    const missing = await downloadGet(new Request("http://localhost:3000/api/download/short"), {
+      params: Promise.resolve({ token: "short" }),
+    });
+    expect(missing.status).toBe(404);
+
+    const unknown = await downloadGet(
+      new Request("http://localhost:3000/api/download/abcdefghijklmnopqrstuvwxyz123456"),
+      { params: Promise.resolve({ token: "abcdefghijklmnopqrstuvwxyz123456" }) }
+    );
+    expect(unknown.status).toBe(404);
+
+    const asset = await createDigitalAsset({
+      productId: INITIAL_PRODUCT_ID,
+      originalFilename: "book.pdf",
+      storageProvider: "local",
+      privateStorageKey: "space-explorers/unpaid-test.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 1234,
+      checksum: "a".repeat(64),
+      pageCount: 2,
+      pageWidthPt: 612,
+      pageHeightPt: 792,
+      orientation: "portrait",
+      isTestEdition: true,
+    });
+    const order = await createPendingOrder({
+      productId: INITIAL_PRODUCT_ID,
+      amountSubtotal: 699,
+      currency: "usd",
+      stripeCheckoutSessionId: "cs_test_unpaid_download",
+      environment: "test",
+    });
+    const issued = await issueEntitlementForOrder({
+      orderId: order.id,
+      digitalAssetId: asset.id,
+    });
+    const unpaid = await validateDownloadToken(issued.rawToken);
+    expect(unpaid.ok).toBe(false);
+    if (!unpaid.ok) expect(unpaid.reason).toBe("unpaid");
+  });
+});
+
+describe("Legal pages, Amazon paperback placement, and checkout separation", () => {
+  it("publishes complete legal pages without draft placeholders", () => {
+    for (const route of ["privacy", "terms", "license", "refunds"]) {
+      const src = fs.readFileSync(path.resolve(process.cwd(), `src/app/${route}/page.tsx`), "utf8");
+      expect(src).toContain("Tailor Trends LLC");
+      expect(src).toContain("TailorMade Coloring Book");
+      expect(src).toContain("tailormadecoloringbook@gmail.com");
+      expect(src).not.toContain("Draft — Pending");
+      expect(src).not.toMatch(/pending owner/i);
+    }
+
+    const shell = fs.readFileSync(path.resolve(process.cwd(), "src/components/LegalPageShell.tsx"), "utf8");
+    expect(shell).not.toContain("Draft — Pending Owner");
+
+    const footer = fs.readFileSync(path.resolve(process.cwd(), "src/components/SiteFooter.tsx"), "utf8");
+    expect(footer).toContain("/privacy");
+    expect(footer).toContain("/terms");
+    expect(footer).toContain("/license");
+    expect(footer).toContain("/refunds");
+  });
+
+  it("places the Amazon paperback URL in purchase surfaces and keeps Stripe checkout separate", () => {
+    expect(AMAZON_PAPERBACK_URL).toBe("https://www.amazon.com/dp/B0HWPW788N");
+
+    const files = [
+      "src/components/AmazonPaperbackLink.tsx",
+      "src/components/StorefrontView.tsx",
+      "src/components/SiteHeader.tsx",
+      "src/components/SiteFooter.tsx",
+      "src/components/PreviewGallery.tsx",
+    ];
+    for (const file of files) {
+      const src = fs.readFileSync(path.resolve(process.cwd(), file), "utf8");
+      expect(src.includes("AmazonPaperbackLink") || src.includes(AMAZON_PAPERBACK_URL)).toBe(true);
+    }
+
+    const amazon = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/AmazonPaperbackLink.tsx"),
+      "utf8"
+    );
+    expect(amazon).toContain("Buy Paperback on Amazon");
+    expect(amazon).toContain('target="_blank"');
+    expect(amazon).toContain('rel="noopener noreferrer"');
+    expect(amazon).not.toContain("/api/checkout/session");
+
+    const purchase = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/PurchaseButton.tsx"),
+      "utf8"
+    );
+    expect(purchase).toContain("/api/checkout/session");
+    expect(purchase).not.toContain("amazon.com");
+
+    const checkout = fs.readFileSync(
+      path.resolve(process.cwd(), "src/app/api/checkout/session/route.ts"),
+      "utf8"
+    );
+    expect(checkout).not.toContain("amazon.com");
+    expect(checkout).not.toContain("B0HWPW788N");
+  });
+
+  it("syncs PreviewGallery purchase gating with storefront availability", () => {
+    const gallery = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/PreviewGallery.tsx"),
+      "utf8"
+    );
+    const storefront = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/StorefrontView.tsx"),
+      "utf8"
+    );
+    expect(gallery).toContain("purchaseDisabled");
+    expect(gallery).toContain("disabled={purchaseDisabled}");
+    expect(gallery).toContain("createPortal");
+    expect(storefront).toContain("purchaseDisabled={!canPurchase}");
+  });
+});
+
+describe("Stripe live/test credential isolation", () => {
+  it("keeps ALLOW_LIVE_STRIPE=false from accepting live keys and leaves live catalog IDs out of apphosting.yaml", () => {
+    setProdRuntimeBase({
+      PRIVATE_STORAGE_PROVIDER: "vercel_blob",
+      BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_mock_token_123456",
+      ALLOW_LIVE_STRIPE: "false",
+      STRIPE_SECRET_KEY: "sk_live_should_be_blocked",
+    });
+    expect(() => getEnv()).toThrow(LiveStripeGuardError);
+
+    const yaml = fs.readFileSync(path.resolve(process.cwd(), "apphosting.yaml"), "utf8");
+    const active = yaml
+      .split(/\r?\n/)
+      .filter((line) => !line.trim().startsWith("#"))
+      .join("\n");
+    expect(active).toContain('value: "false"');
+    expect(active).not.toContain("sk_live_");
+    expect(active).not.toContain("prod_Vry5Mtvh3e3w4O");
+    expect(active).not.toContain("prod_VrzBbDP0FbPnOR");
+  });
+
+  it("does not start Stripe checkout for paperback Amazon purchases", async () => {
+    const res = await checkoutPost(
+      new Request("http://localhost:3000/api/checkout/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ productId: "amazon-paperback" }),
+      })
+    );
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    const body = (await res.json()) as { checkoutUrl?: string };
+    expect(body.checkoutUrl).toBeUndefined();
+  });
+});

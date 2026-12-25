@@ -1,15 +1,21 @@
-# Firebase App Hosting configuration for TailorMade Coloring Book (project: tmcb-ec772)
+# Firebase App Hosting configuration for TailorMade Coloring Book (project: tmcb-a3907)
 # Status: PREPARED ONLY — NOT deployed, Blaze NOT enabled, live checkout DISABLED.
 # Vercel ignores this file completely, preserving coloringbook-gv5f as fallback.
 #
 # Official schema reference: https://firebase.google.com/docs/app-hosting/configure
-# Node.js runtime: Next.js 15.5.31 on Node.js 22+ (managed by Firebase App Hosting buildpacks).
+# Node.js runtime: Next.js 15 on Node.js 22+ (managed by Firebase App Hosting buildpacks).
 #
 # Before deploying:
 #   1. Disable the public `r2.dev` dev URL on Cloudflare R2 bucket `tmcb-digital-store-production`.
 #   2. Create each commented Secret Manager secret below via:
-#        npx -y firebase-tools@latest apphosting:secrets:set <NAME> --project tmcb-ec772
+#        npx -y firebase-tools@latest apphosting:secrets:set <NAME> --project tmcb-a3907
 #   3. Keep ALLOW_LIVE_STRIPE set to "false" until controlled launch sign-off.
+#   4. Leave STRIPE_PRODUCT_ID / STRIPE_PRICE_ID empty during test-mode pre-launch so checkout
+#      uses authoritative inline price_data. Live IDs must not be paired with test Stripe keys.
+#      Canonical live pair currently referenced by this repo (owner must confirm before live):
+#        prod_Vry5Mtvh3e3w4O / price_1UqE95FSDs6svZdEqIMs3AGl
+#      Duplicate live product created later (do not use until owner chooses):
+#        prod_VrzBbDP0FbPnOR / price_1UqdEKFSDs6svZdEQD9FBeHE
 
 runConfig:
   cpu: 1
@@ -80,21 +86,51 @@ env:
     value: tailormadecoloringbook@gmail.com
     availability:
       - RUNTIME
-  - variable: STRIPE_PRODUCT_ID
-    value: prod_Vry5Mtvh3e3w4O
-    availability:
-      - RUNTIME
-  - variable: STRIPE_PRICE_ID
-    value: price_1UqE95FSDs6svZdEqIMs3AGl
-    availability:
-      - RUNTIME
+  # STRIPE_PRODUCT_ID / STRIPE_PRICE_ID stay unset during test-mode pre-launch.
+  # Checkout then uses authoritative inline price_data from the database.
   - variable: ANALYTICS_ENABLED
     value: "false"
     availability:
       - RUNTIME
+  # Public Firebase web config for tmcb-a3907. Analytics stays disabled until owner approval.
+  - variable: NEXT_PUBLIC_FIREBASE_API_KEY
+    value: AIzaSyAWkk37Hsz-1v019Rfmba9vIUSPx4yy-ic
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
+    value: tmcb-a3907.firebaseapp.com
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    value: tmcb-a3907
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
+    value: tmcb-a3907.firebasestorage.app
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+    value: "1064236602467"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_APP_ID
+    value: 1:1064236602467:web:56e0ae150d365b24c55456
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID
+    value: G-V8TF7F33F4
+    availability:
+      - BUILD
+      - RUNTIME
 
   # Secret Manager bindings (NO values in source control).
-  # Uncomment each block after creating the secret in project `tmcb-ec772`:
+  # Uncomment each block after creating the secret in project `tmcb-a3907`:
   # - variable: DATABASE_URL
   #   secret: DATABASE_URL
   #   availability: [RUNTIME]

@@ -1,10 +1,10 @@
 import type { MetadataRoute } from "next";
-import { getPublicAppUrl, isStagingOrPreview } from "@/lib/env";
+import { getBuildSafePublicAppUrl, isBuildSafeStagingOrPreview } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 
 export default function robots(): MetadataRoute.Robots {
-  if (isStagingOrPreview()) {
+  if (isBuildSafeStagingOrPreview()) {
     return {
       rules: [
         {
@@ -14,7 +14,7 @@ export default function robots(): MetadataRoute.Robots {
       ],
     };
   }
-  const base = getPublicAppUrl();
+  const base = getBuildSafePublicAppUrl();
   return {
     rules: [
       {

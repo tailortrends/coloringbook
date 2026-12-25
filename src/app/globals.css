@@ -813,7 +813,7 @@ button, input, textarea, select { font: inherit; }
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: 200;
   background: rgba(5, 6, 20, 0.86);
   backdrop-filter: blur(8px);
   display: grid;
@@ -904,19 +904,18 @@ button, input, textarea, select { font: inherit; }
 .legal-prose h2 { font-family: var(--font-display); color: var(--cyan); font-size: 1.25rem; margin: 1.6rem 0 0.5rem; }
 .legal-prose p, .legal-prose li { color: var(--text-muted); font-size: 0.94rem; margin-bottom: 0.65rem; }
 .legal-prose ul { padding-left: 1.25rem; }
-.draft-pill {
-  display: inline-block;
+.legal-updated {
+  color: var(--text-dim);
+  font-size: 0.82rem;
   margin-bottom: 1rem;
-  padding: 0.3rem 0.75rem;
-  border-radius: 999px;
-  background: rgba(255, 219, 87, 0.14);
-  border: 1px solid rgba(255, 219, 87, 0.4);
-  color: #ffe887;
-  font-size: 0.74rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
+.nav-cta-group {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+.amazon-label-short { display: none; }
 
 /* FORMS */
 .form-stack { display: grid; gap: 1rem; }
@@ -1154,6 +1153,9 @@ button, input, textarea, select { font: inherit; }
 @media (max-width: 680px) {
   .nav-links { display: none; }
   .nav-inner { gap: 0.6rem; }
+  .brand-title { display: none; }
+  .amazon-label-full { display: none; }
+  .amazon-label-short { display: inline; }
   .nav-inner .btn-sm { padding: 0.48rem 0.85rem; font-size: 0.8rem; white-space: nowrap; flex-shrink: 0; }
   .gallery-grid { grid-template-columns: 1fr; max-width: 400px; margin: 0 auto; }
   .specs-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }

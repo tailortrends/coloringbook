@@ -18,13 +18,17 @@ export function SiteFooter({
               <span className="brand-title">Tailormade Coloring Book</span>
             </span>
             <p>
-              Independent digital coloring and activity books published by Tailor Trends LLC.
-              All sales are digital PDF downloads—no physical books are shipped.
+              Independent coloring and activity books published by Tailor Trends LLC.
+              This storefront sells instant $6.99 printable PDF downloads. Paperback copies
+              are sold separately on Amazon and are not shipped by this website.
             </p>
           </div>
 
           <nav className="footer-links" aria-label="Footer navigation">
-            <Link href="/products/space-explorers">Space Explorers</Link>
+            <Link href="/products/space-explorers">Space Explorers PDF</Link>
+            <a href="https://www.amazon.com/dp/B0HWPW788N" target="_blank" rel="noopener noreferrer">
+              Buy Paperback on Amazon
+            </a>
             <Link href="/recover">Recover Download</Link>
             <Link href="/support">Support</Link>
             <Link href="/#faq">FAQ</Link>

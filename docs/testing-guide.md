@@ -2,7 +2,7 @@
 
 ## 1. Install & Prepare Local Environment
 ```bash
-cd /Users/shyamtailor/Desktop/Projects/coloringbook/01-cosmic-adventure-tailor-trends
+cd /path/to/coloringbook
 cp .env.example .env.local
 npm install
 npm run seed:test-pdf

@@ -1,8 +1,8 @@
 import type { MetadataRoute } from "next";
-import { getPublicAppUrl } from "@/lib/env";
+import { getBuildSafePublicAppUrl } from "@/lib/env";
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const base = getPublicAppUrl();
+  const base = getBuildSafePublicAppUrl();
   const routes = [
     "",
     "/products/space-explorers",

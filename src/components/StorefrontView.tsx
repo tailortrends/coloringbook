@@ -3,6 +3,7 @@ import { SiteHeader } from "@/components/SiteHeader";
 import { SiteFooter } from "@/components/SiteFooter";
 import { PurchaseButton } from "@/components/PurchaseButton";
 import { PreviewGallery } from "@/components/PreviewGallery";
+import { AmazonPaperbackLink } from "@/components/AmazonPaperbackLink";
 import { formatBytes, formatDimensionsInches, formatUsd } from "@/lib/money";
 import { INITIAL_PRODUCT_ID } from "@/lib/db/schema";
 import type { ProductRecord, PublicAssetSummary, StoreSettingsRecord } from "@/lib/types";
@@ -49,7 +50,7 @@ export function StorefrontView({
   const faqs = [
     {
       q: "Is this a physical book?",
-      a: "No. This is a digital PDF download only. No physical book will be printed or shipped to you.",
+      a: "This storefront sells a $6.99 instant printable PDF download. A paperback edition is sold separately on Amazon. Digital checkout on this website does not ship a physical book.",
     },
     {
       q: "What file format will I receive?",
@@ -75,7 +76,7 @@ export function StorefrontView({
     },
     {
       q: "Can I download it again?",
-      a: `With our current proposed policy (pending final owner approval), your secure download link remains active for ${settings.downloadExpiryDays} days and up to ${settings.maxDownloads} downloads.`,
+      a: `Your secure download link remains active for ${settings.downloadExpiryDays} days and up to ${settings.maxDownloads} downloads. If you need help after that, use Download Recovery or contact support.`,
     },
     {
       q: "What if I lose my download email?",
@@ -83,11 +84,15 @@ export function StorefrontView({
     },
     {
       q: "Can I share or resell the PDF?",
-      a: "Our draft Digital Download License covers personal and household use only. Reselling, redistributing, or uploading the file to public sharing sites is not permitted. See our License page for draft terms.",
+      a: "The Digital Download License covers personal and household use only. Reselling, redistributing, or uploading the file to public sharing sites is not permitted. See our License page for the full terms.",
     },
     {
       q: "What is the refund policy?",
-      a: "Our Refund Policy is currently published as a draft pending final owner and legal review. Because digital files are delivered electronically, please review the preview pages before purchasing and contact support if you experience any technical issue.",
+      a: "Digital PDF sales are generally final after successful download, except where we help with technical delivery problems, defective files, or duplicate charges, and except where consumer law requires otherwise. Paperback purchases follow Amazon’s policies. Please review the preview pages and Refund Policy before purchasing.",
+    },
+    {
+      q: "Can I buy a paperback instead?",
+      a: "Yes. Use Buy Paperback on Amazon to purchase the printed edition on Amazon. Paperback checkout is handled by Amazon and is separate from the $6.99 PDF Stripe checkout on this website.",
     },
     {
       q: "How can I contact support?",
@@ -133,7 +138,7 @@ export function StorefrontView({
         <section className="hero" id="buy" aria-labelledby="hero-headline">
           <div className="container hero-grid">
             <div className="hero-copy">
-              <span className="hero-badge">✦ DIGITAL PRINTABLE COLORING &amp; ACTIVITY BOOK</span>
+              <span className="hero-badge">✦ PRINTABLE PDF &amp; PAPERBACK COLORING BOOK</span>
 
               <h1 id="hero-headline">
                 {isFlagship ? (
@@ -151,7 +156,7 @@ export function StorefrontView({
                   <span className="price-currency">USD</span>
                 </span>
                 <span className="price-meta">
-                  One-time purchase • Instant PDF download
+                  One-time purchase • Instant PDF download • Paperback available on Amazon
                   {category ? ` • ${category}` : ""}
                   {ageRange ? ` • ${ageRange}` : ""}
                 </span>
@@ -190,6 +195,7 @@ export function StorefrontView({
                   size="lg"
                   disabled={!canPurchase}
                 />
+                <AmazonPaperbackLink size="lg" />
                 <a href="#look-inside" className="btn-glass btn-lg">
                   Preview the Pages ↓
                 </a>
@@ -198,8 +204,9 @@ export function StorefrontView({
               <p className="digital-disclosure">
                 <span aria-hidden="true">📄</span>
                 <span>
-                  This is a digital download. No physical product will be shipped. Sales are
-                  generally final after successful download. Please review our{" "}
+                  The $6.99 checkout on this page is a digital PDF download. No physical product
+                  is shipped for PDF orders. Paperback copies are sold separately on Amazon. Digital
+                  sales are generally final after successful download. Please review our{" "}
                   <Link href="/refunds" style={{ color: "var(--cyan)", textDecoration: "underline" }}>
                     Refund Policy
                   </Link>{" "}
@@ -349,6 +356,7 @@ export function StorefrontView({
               items={product.previewImages}
               productId={product.id}
               priceFormatted={priceFormatted}
+              purchaseDisabled={!canPurchase}
             />
           </div>
         </section>
@@ -536,8 +544,9 @@ export function StorefrontView({
               <div>
                 <h2 id="final-cta-heading">{product.title}</h2>
                 <p>
-                  {priceFormatted} USD • Digital download only — no physical product will be
-                  shipped. Sales are generally final after successful download (
+                  {priceFormatted} USD instant PDF download, or buy the paperback on Amazon.
+                  PDF checkout does not ship a physical product. Digital sales are generally
+                  final after successful download (
                   <Link href="/refunds" style={{ color: "var(--cyan)", textDecoration: "underline" }}>
                     Refund Policy
                   </Link>
@@ -552,6 +561,7 @@ export function StorefrontView({
                   size="lg"
                   disabled={!canPurchase}
                 />
+                <AmazonPaperbackLink size="lg" />
                 <Link href="/recover" className="btn-glass">
                   Recover a Download
                 </Link>

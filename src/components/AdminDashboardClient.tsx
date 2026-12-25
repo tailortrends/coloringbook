@@ -133,7 +133,7 @@ export function AdminDashboardClient() {
   const [dbPersistent, setDbPersistent] = useState(true);
   const [storageProvider, setStorageProvider] = useState("local");
   const [storagePersistent, setStoragePersistent] = useState(true);
-  const [maxUploadMb, setMaxUploadMb] = useState(150);
+  const [maxUploadMb, setMaxUploadMb] = useState(60);
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [recentActivity, setRecentActivity] = useState<ActivityItem[]>([]);
   const [products, setProducts] = useState<AdminProduct[]>([]);
