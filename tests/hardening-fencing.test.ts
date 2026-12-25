@@ -16,11 +16,14 @@ import {
   verifyAppliedMigrationChecksums,
 } from "@/lib/db/client";
 import {
+  acknowledgeOperationalAlert,
   claimUploadIntentForProcessing,
   claimWebhookEvent,
   createDigitalAsset,
+  createOperationalAlert,
   createPendingOrder,
   createUploadIntent,
+  enqueueEmailOutbox,
   enqueueStorageDeletion,
   finalizeWebhookEvent,
   getOrderById,
@@ -33,6 +36,7 @@ import {
   listOperationalAlerts,
   listPendingStorageDeletions,
   markUploadIntentFailed,
+  retryEmailOutboxItem,
   UploadLeaseLostError,
 } from "@/lib/db/repository";
 import { closeDbForTests, getDb, INITIAL_PRODUCT_ID } from "@/lib/db/schema";
@@ -40,7 +44,11 @@ import { drainEmailOutbox } from "@/lib/email/outbox";
 import { getEnv, HARD_MAX_PDF_UPLOAD_MB } from "@/lib/env";
 import { toCustomerFriendlyBlobName } from "@/lib/pdf/validate";
 import { processStripeWebhookEvent } from "@/lib/stripe/webhooks";
-import { GET as emailsGet, POST as emailsPost } from "@/app/api/admin/emails/route";
+import {
+  GET as emailsGet,
+  PATCH as emailsPatch,
+  POST as emailsPost,
+} from "@/app/api/admin/emails/route";
 import { POST as logoutPost } from "@/app/api/admin/logout/route";
 import { POST as stripeWebhookPost } from "@/app/api/webhooks/stripe/route";
 
@@ -607,5 +615,71 @@ describe("Hardening regression suite (N-2 through N-13)", () => {
       })
     );
     expect(noSig.status).toBe(400);
+
+    const patchCrossOrigin = await emailsPatch(
+      new Request("http://localhost:3000/api/admin/emails", {
+        method: "PATCH",
+        headers: { Origin: "https://evil.example.com", "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "acknowledge_alert", alertId: "alt_missing" }),
+      })
+    );
+    expect(patchCrossOrigin.status).toBe(403);
+
+    const patchUnauth = await emailsPatch(
+      new Request("http://localhost:3000/api/admin/emails", {
+        method: "PATCH",
+        headers: { Origin: "http://localhost:3000", "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "acknowledge_alert", alertId: "alt_missing" }),
+      })
+    );
+    expect(patchUnauth.status).toBe(401);
+  });
+
+  it("Admin Ops: retryEmailOutboxItem & acknowledgeOperationalAlert are idempotent and safe", async () => {
+    const key = `ops:${crypto.randomUUID()}`;
+    await enqueueEmailOutbox({
+      idempotencyKey: key,
+      orderId: null,
+      emailType: "purchase_confirmation",
+      recipient: "ops@example.com",
+      subject: "Ops Test",
+      payload: { html: "<p>ok</p>", text: "ok" },
+    });
+    const row = (await listEmailOutbox(10)).find((i) => i.idempotencyKey === key)!;
+
+    // Force permanent_failed -> retry resets to pending cleanly
+    getDb()
+      .prepare("UPDATE email_outbox SET status = 'permanent_failed', attempt_count = 5, last_error = 'boom' WHERE id = ?")
+      .run(row.id);
+    expect((await retryEmailOutboxItem(row.id)).outcome).toBe("requeued");
+    const requeued = (await listEmailOutbox(10)).find((i) => i.id === row.id)!;
+    expect(requeued.status).toBe("pending");
+    expect(requeued.attemptCount).toBe(0);
+    expect(requeued.lastError).toBeNull();
+
+    // Processing -> in_progress
+    getDb().prepare("UPDATE email_outbox SET status = 'processing' WHERE id = ?").run(row.id);
+    expect((await retryEmailOutboxItem(row.id)).outcome).toBe("in_progress");
+
+    // Sent -> already_sent (never duplicates!)
+    getDb().prepare("UPDATE email_outbox SET status = 'sent' WHERE id = ?").run(row.id);
+    expect((await retryEmailOutboxItem(row.id)).outcome).toBe("already_sent");
+
+    // Missing -> not_found
+    expect((await retryEmailOutboxItem("obx_missing")).outcome).toBe("not_found");
+
+    // Alert acknowledgement idempotency
+    const alert = await createOperationalAlert({
+      category: "test_alert",
+      severity: "high",
+      sourceId: "evt_1",
+      message: "Check me",
+    });
+    const a1 = await acknowledgeOperationalAlert(alert.id);
+    expect(a1.found).toBe(true);
+    expect(a1.alreadyAcknowledged).toBe(false);
+    const a2 = await acknowledgeOperationalAlert(alert.id);
+    expect(a2.found).toBe(true);
+    expect(a2.alreadyAcknowledged).toBe(true);
   });
 });

@@ -2,18 +2,27 @@ import crypto from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closeDbClientForTests, getDbClient, runMigrationsExplicitly } from "@/lib/db/client";
 import {
+  acknowledgeOperationalAlert,
+  claimNextEmailOutboxBatch,
   claimUploadIntentForProcessing,
   claimWebhookEvent,
+  completeEmailOutboxItem,
   createDigitalAsset,
+  createOperationalAlert,
   createPendingOrder,
   createUploadIntent,
+  enqueueEmailOutbox,
   finalizeWebhookEvent,
+  getOrderById,
   issueBrowserEntitlementBounded,
   issueEntitlementForOrder,
   markUploadIntentFailed,
   reserveDownloadAtomically,
+  retryEmailOutboxItem,
   updateOrderStatus,
 } from "@/lib/db/repository";
+import { processStripeWebhookEvent } from "@/lib/stripe/webhooks";
+import type Stripe from "stripe";
 import { INITIAL_PRODUCT_ID } from "@/lib/db/schema";
 
 function isLocalPostgresUrl(rawUrl: string): boolean {
@@ -45,6 +54,10 @@ const createdOrderIds: string[] = [];
 const createdAssetIds: string[] = [];
 const createdIntentIds: string[] = [];
 const createdWebhookIds: string[] = [];
+const createdAlertIds: string[] = [];
+const createdOutboxKeys: string[] = [];
+const createdPaymentEventIds: string[] = [];
+let seededAssetId: string | null = null;
 
 describe.skipIf(!RUN)("Real PostgreSQL concurrency & hardening integration tests", () => {
   beforeAll(async () => {
@@ -59,6 +72,33 @@ describe.skipIf(!RUN)("Real PostgreSQL concurrency & hardening integration tests
     const mig = await runMigrationsExplicitly();
     expect(mig.dialect).toBe("postgres");
     expect(mig.migrations?.every((m) => Boolean(m.checksum))).toBe(true);
+
+    const db = await getDbClient();
+    const existing = await db.queryOne<{ id: string }>(
+      "SELECT id FROM digital_assets WHERE product_id = ? ORDER BY version ASC LIMIT 1",
+      [INITIAL_PRODUCT_ID]
+    );
+    if (existing) {
+      seededAssetId = existing.id;
+    } else {
+      const a = await createDigitalAsset({
+        productId: INITIAL_PRODUCT_ID,
+        originalFilename: `${tag}-seed.pdf`,
+        storageProvider: "local",
+        privateStorageKey: `space-explorers/${tag}/seed.pdf`,
+        mimeType: "application/pdf",
+        sizeBytes: 123,
+        checksum: crypto.randomBytes(32).toString("hex"),
+        pageCount: 1,
+        pageWidthPt: 612,
+        pageHeightPt: 792,
+        orientation: "portrait",
+        isTestEdition: true,
+        setActive: true,
+      });
+      createdAssetIds.push(a.id);
+      seededAssetId = a.id;
+    }
   });
 
   afterAll(async () => {
@@ -76,15 +116,19 @@ describe.skipIf(!RUN)("Real PostgreSQL concurrency & hardening integration tests
     for (const id of createdWebhookIds) {
       await db.execute("DELETE FROM webhook_events WHERE event_id = ?", [id]).catch(() => {});
     }
+    for (const id of createdPaymentEventIds) {
+      await db.execute("DELETE FROM stripe_payment_events WHERE event_id = ?", [id]).catch(() => {});
+    }
+    for (const key of createdOutboxKeys) {
+      await db.execute("DELETE FROM email_outbox WHERE idempotency_key = ?", [key]).catch(() => {});
+    }
+    for (const id of createdAlertIds) {
+      await db.execute("DELETE FROM operational_alerts WHERE id = ?", [id]).catch(() => {});
+    }
     await closeDbClientForTests();
   });
 
   async function makePaidOrderWithDownloads(maxDl: number) {
-    const db = await getDbClient();
-    const assetRow = await db.queryOne<{ id: string }>(
-      "SELECT id FROM digital_assets WHERE product_id = ? ORDER BY version ASC LIMIT 1",
-      [INITIAL_PRODUCT_ID]
-    );
     const order = await createPendingOrder({
       productId: INITIAL_PRODUCT_ID,
       amountSubtotal: 699,
@@ -100,7 +144,7 @@ describe.skipIf(!RUN)("Real PostgreSQL concurrency & hardening integration tests
     }))!;
     const ent = await issueEntitlementForOrder({
       orderId: paid.id,
-      digitalAssetId: assetRow!.id,
+      digitalAssetId: seededAssetId!,
       source: "email",
       maximumDownloads: maxDl,
     });
@@ -261,5 +305,175 @@ describe.skipIf(!RUN)("Real PostgreSQL concurrency & hardening integration tests
     );
     expect(res.filter((r) => r.ok)).toHaveLength(5);
     expect(res.filter((r) => !r.ok && r.reason === "cap_reached")).toHaveLength(5);
+  });
+
+  it("N-4 (real PG): out-of-order full refund before fulfillment keeps order refunded & revoked", async () => {
+    const db = await getDbClient();
+    const assetRow = await db.queryOne<{ id: string }>(
+      "SELECT id FROM digital_assets WHERE product_id = ? ORDER BY version ASC LIMIT 1",
+      [INITIAL_PRODUCT_ID]
+    );
+    if (!assetRow) {
+      const a = await createDigitalAsset({
+        productId: INITIAL_PRODUCT_ID,
+        originalFilename: `${tag}-seed.pdf`,
+        storageProvider: "local",
+        privateStorageKey: `space-explorers/${tag}/seed.pdf`,
+        mimeType: "application/pdf",
+        sizeBytes: 123,
+        checksum: crypto.randomBytes(32).toString("hex"),
+        pageCount: 1,
+        pageWidthPt: 612,
+        pageHeightPt: 792,
+        orientation: "portrait",
+        isTestEdition: true,
+        setActive: true,
+      });
+      createdAssetIds.push(a.id);
+    }
+
+    const order = await createPendingOrder({
+      productId: INITIAL_PRODUCT_ID,
+      amountSubtotal: 699,
+      stripeCheckoutSessionId: `cs_test_${tag}_ooo`,
+      environment: "test",
+      customerEmail: `${tag}-ooo@example.com`,
+    });
+    createdOrderIds.push(order.id);
+    const piId = `pi_${tag}_ooo`;
+    const refEvtId = `evt_${tag}_ooo_refund`;
+    const paidEvtId = `evt_${tag}_ooo_paid`;
+    createdWebhookIds.push(refEvtId, paidEvtId);
+    createdPaymentEventIds.push(refEvtId);
+
+    const r1 = await processStripeWebhookEvent({
+      id: refEvtId,
+      type: "charge.refunded",
+      livemode: false,
+      data: {
+        object: {
+          id: `ch_${tag}_ooo`,
+          payment_intent: piId,
+          refunded: true,
+          amount: 699,
+          amount_refunded: 699,
+          currency: "usd",
+          status: "succeeded",
+        },
+      },
+    } as unknown as Stripe.Event);
+    expect(r1.status).toBe("processed");
+
+    const r2 = await processStripeWebhookEvent({
+      id: paidEvtId,
+      type: "checkout.session.completed",
+      livemode: false,
+      data: {
+        object: {
+          id: `cs_test_${tag}_ooo`,
+          status: "complete",
+          payment_status: "paid",
+          currency: "usd",
+          amount_subtotal: 699,
+          amount_total: 699,
+          payment_intent: piId,
+          livemode: false,
+          metadata: { orderId: order.id },
+          customer_details: { email: `${tag}-ooo@example.com` },
+        },
+      },
+    } as unknown as Stripe.Event);
+    expect(r2.status).toBe("processed");
+
+    const saved = await getOrderById(order.id);
+    expect(saved?.paymentStatus).toBe("refunded");
+    expect(saved?.fulfillmentStatus).toBe("revoked");
+    const activeCnt = await db.queryOne<{ cnt: string | number }>(
+      "SELECT COUNT(*) AS cnt FROM download_entitlements WHERE order_id = ? AND status = 'active'",
+      [order.id]
+    );
+    expect(Number(activeCnt?.cnt ?? 0)).toBe(0);
+  });
+
+  it("Outbox & Alerts (real PG): FOR UPDATE SKIP LOCKED prevents duplicate claims; retry & ack are idempotent", async () => {
+    const key = `${tag}:outbox_skip_locked`;
+    createdOutboxKeys.push(key);
+    expect(
+      await enqueueEmailOutbox({
+        idempotencyKey: key,
+        orderId: null,
+        emailType: "purchase_confirmation",
+        recipient: `${tag}@example.com`,
+        subject: "PG Test",
+        payload: { html: "<p>pg</p>", text: "pg" },
+      })
+    ).toBe(true);
+    // Duplicate idempotency key is rejected cleanly
+    expect(
+      await enqueueEmailOutbox({
+        idempotencyKey: key,
+        orderId: null,
+        emailType: "purchase_confirmation",
+        recipient: `${tag}@example.com`,
+        subject: "PG Test",
+        payload: { html: "<p>pg</p>", text: "pg" },
+      })
+    ).toBe(false);
+
+    // 5 concurrent claimers must claim this single row AT MOST once
+    const batches = await Promise.all(
+      Array.from({ length: 5 }, () => claimNextEmailOutboxBatch(5, 60_000))
+    );
+    const matching = batches.flat().filter((i) => i.idempotencyKey === key);
+    expect(matching).toHaveLength(1);
+    const claimed = matching[0];
+
+    // While processing, retry must return in_progress
+    expect((await retryEmailOutboxItem(claimed.id)).outcome).toBe("in_progress");
+
+    // Mark permanent_failed -> manual retry requeues safely
+    expect(
+      (
+        await completeEmailOutboxItem({
+          id: claimed.id,
+          leaseToken: claimed.leaseToken,
+          outcome: "permanent_failed",
+          error: "simulated bounce",
+        })
+      ).updated
+    ).toBe(true);
+    expect((await retryEmailOutboxItem(claimed.id)).outcome).toBe("requeued");
+
+    // Re-claim, mark sent -> retry must return already_sent (never duplicate!)
+    const reclaimed = (await claimNextEmailOutboxBatch(5, 60_000)).find(
+      (i) => i.idempotencyKey === key
+    );
+    expect(reclaimed).toBeDefined();
+    if (!reclaimed) return;
+    expect(
+      (
+        await completeEmailOutboxItem({
+          id: reclaimed.id,
+          leaseToken: reclaimed.leaseToken,
+          outcome: "sent",
+        })
+      ).updated
+    ).toBe(true);
+    expect((await retryEmailOutboxItem(reclaimed.id)).outcome).toBe("already_sent");
+
+    // Alert acknowledgement idempotency
+    const alert = await createOperationalAlert({
+      category: "pg_test_alert",
+      severity: "warning",
+      sourceId: tag,
+      message: "PG alert test",
+    });
+    createdAlertIds.push(alert.id);
+    const ack1 = await acknowledgeOperationalAlert(alert.id);
+    expect(ack1.found).toBe(true);
+    expect(ack1.alreadyAcknowledged).toBe(false);
+    const ack2 = await acknowledgeOperationalAlert(alert.id);
+    expect(ack2.found).toBe(true);
+    expect(ack2.alreadyAcknowledged).toBe(true);
   });
 });

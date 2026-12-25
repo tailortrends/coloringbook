@@ -3,6 +3,10 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatBytes, formatDimensionsInches, formatUsd } from "@/lib/money";
+import {
+  AdminEmailsOperations,
+  type EmailOperationsData,
+} from "@/components/AdminEmailsOperations";
 import type {
   ActivityItem,
   CustomerSummary,
@@ -56,23 +60,6 @@ interface DownloadDiagnosticsResponse {
     orderNumber: string;
     assetVersion: number | null;
     outcome: string;
-    createdAt: string;
-  }>;
-}
-
-interface EmailDiagnosticsResponse {
-  provider: string;
-  emailFrom: string;
-  supportEmail: string;
-  resendReady: boolean;
-  counts: Array<{ emailType: string; deliveryStatus: string; count: number }>;
-  deliveries: Array<{
-    id: string;
-    orderNumber: string | null;
-    emailType: string;
-    recipient: string;
-    deliveryStatus: string;
-    failureReason: string | null;
     createdAt: string;
   }>;
 }
@@ -164,7 +151,7 @@ export function AdminDashboardClient() {
   const [customers, setCustomers] = useState<CustomerSummary[]>([]);
   const [customerSearch, setCustomerSearch] = useState("");
   const [downloadsData, setDownloadsData] = useState<DownloadDiagnosticsResponse | null>(null);
-  const [emailsData, setEmailsData] = useState<EmailDiagnosticsResponse | null>(null);
+  const [emailsData, setEmailsData] = useState<EmailOperationsData | null>(null);
   const [healthData, setHealthData] = useState<HealthResponse | null>(null);
   const [settings, setSettings] = useState<StoreSettingsRecord | null>(null);
 
@@ -291,7 +278,7 @@ export function AdminDashboardClient() {
   const loadEmails = useCallback(async () => {
     const res = await fetch("/api/admin/emails", { cache: "no-store" });
     if (!res.ok) return;
-    setEmailsData((await res.json()) as EmailDiagnosticsResponse);
+    setEmailsData((await res.json()) as EmailOperationsData);
   }, []);
 
   const loadHealth = useCallback(async () => {
@@ -1730,86 +1717,8 @@ export function AdminDashboardClient() {
                 </div>
               )}
 
-              {tab === "emails" && emailsData && (
-                <div style={{ display: "grid", gap: "1.2rem" }}>
-                  <div className="admin-panel-head">
-                    <h1 className="admin-h1">Emails &amp; Recovery</h1>
-                    <button type="button" className="btn-glass btn-sm" onClick={loadEmails}>
-                      Refresh
-                    </button>
-                  </div>
-                  <div className="kpi-grid">
-                    <div className="kpi-card">
-                      <div className="kpi-label">Provider</div>
-                      <div className="kpi-value" style={{ fontSize: "1.25rem" }}>
-                        {emailsData.provider.toUpperCase()}
-                      </div>
-                    </div>
-                    <div className="kpi-card">
-                      <div className="kpi-label">Delivery Mode</div>
-                      <div className="kpi-value" style={{ fontSize: "1.05rem" }}>
-                        {emailsData.resendReady ? "Resend Live API" : "Local Outbox (Simulated)"}
-                      </div>
-                    </div>
-                    <div className="kpi-card">
-                      <div className="kpi-label">Simulated / Logged</div>
-                      <div className="kpi-value">
-                        {emailsData.counts
-                          .filter((c) => c.deliveryStatus === "simulated")
-                          .reduce((acc, c) => acc + c.count, 0)}
-                      </div>
-                    </div>
-                    <div className="kpi-card">
-                      <div className="kpi-label">Failed</div>
-                      <div className="kpi-value">
-                        {emailsData.counts
-                          .filter((c) => c.deliveryStatus === "failed")
-                          .reduce((acc, c) => acc + c.count, 0)}
-                      </div>
-                    </div>
-                  </div>
-                  <p className="admin-note">
-                    Simulated emails written to <code>.local-outbox/</code> are NOT delivered to customer inboxes. Configure Resend + SPF/DKIM/DMARC DNS before live launch.
-                  </p>
-                  <div className="table-wrap">
-                    <table className="data-table">
-                      <thead>
-                        <tr>
-                          <th>Type</th>
-                          <th>Order</th>
-                          <th>Recipient</th>
-                          <th>Status</th>
-                          <th>Error</th>
-                          <th>Created</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {emailsData.deliveries.length === 0 ? (
-                          <tr>
-                            <td colSpan={6} className="admin-sub">
-                              No email records logged yet.
-                            </td>
-                          </tr>
-                        ) : (
-                          emailsData.deliveries.map((m) => (
-                            <tr key={m.id}>
-                              <td>{m.emailType}</td>
-                              <td>{m.orderNumber || "—"}</td>
-                              <td>{m.recipient}</td>
-                              <td>
-                                <span className={`badge ${m.deliveryStatus === "failed" ? "badge-failed" : m.deliveryStatus === "accepted" ? "badge-paid" : "badge-test"}`}>
-                                  {m.deliveryStatus}
-                                </span>
-                              </td>
-                              <td>{m.failureReason || "—"}</td>
-                              <td>{new Date(m.createdAt).toLocaleString()}</td>
-                            </tr>
-                          ))
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+              {tab === "emails" && (
+                <AdminEmailsOperations data={emailsData} onRefresh={loadEmails} />
               )}
 
               {tab === "health" && healthData && (

@@ -1923,6 +1923,51 @@ export async function listOperationalAlerts(limit = 50): Promise<OperationalAler
   }));
 }
 
+export async function acknowledgeOperationalAlert(id: string): Promise<{
+  found: boolean;
+  alreadyAcknowledged: boolean;
+  alert: OperationalAlertRecord | null;
+}> {
+  const c = await db();
+  const nowIso = new Date().toISOString();
+  return c.transaction(async (tx) => {
+    const lockClause = tx.dialect === "postgres" ? " FOR UPDATE" : "";
+    const row = await tx.queryOne<Record<string, unknown>>(
+      `SELECT * FROM operational_alerts WHERE id = ?${lockClause}`,
+      [id]
+    );
+    if (!row) {
+      return { found: false, alreadyAcknowledged: false, alert: null };
+    }
+    const alreadyAcknowledged = Boolean(row.acknowledged_at);
+    if (!alreadyAcknowledged) {
+      await tx.execute(
+        "UPDATE operational_alerts SET acknowledged_at = COALESCE(acknowledged_at, ?) WHERE id = ?",
+        [nowIso, id]
+      );
+    }
+    const updated = await tx.queryOne<Record<string, unknown>>(
+      "SELECT * FROM operational_alerts WHERE id = ?",
+      [id]
+    );
+    const r = updated || row;
+    return {
+      found: true,
+      alreadyAcknowledged,
+      alert: {
+        id: String(r.id),
+        category: String(r.category),
+        severity: String(r.severity) as OperationalAlertRecord["severity"],
+        sourceId: r.source_id ? String(r.source_id) : null,
+        message: String(r.message),
+        detailJson: String(r.detail_json || "{}"),
+        acknowledgedAt: r.acknowledged_at ? String(r.acknowledged_at) : null,
+        createdAt: String(r.created_at),
+      },
+    };
+  });
+}
+
 // --- Transactional Email Outbox ---
 export async function enqueueEmailOutbox(
   input: {
@@ -2076,6 +2121,51 @@ export async function listEmailOutbox(limit = 50): Promise<EmailOutboxRecord[]> 
     [Math.min(limit, 100)]
   );
   return rows.map(mapEmailOutbox);
+}
+
+/**
+ * Safely requeues a single failed or permanent_failed email outbox item for immediate retry.
+ * Never re-arms 'sent' or currently 'processing' rows so duplicates cannot be triggered.
+ */
+export async function retryEmailOutboxItem(id: string): Promise<{
+  outcome: "requeued" | "already_sent" | "in_progress" | "not_found";
+}> {
+  const c = await db();
+  const nowIso = new Date().toISOString();
+  return c.transaction(async (tx) => {
+    const lockClause = tx.dialect === "postgres" ? " FOR UPDATE" : "";
+    const row = await tx.queryOne<Record<string, unknown>>(
+      `SELECT id, status FROM email_outbox WHERE id = ?${lockClause}`,
+      [id]
+    );
+    if (!row) return { outcome: "not_found" as const };
+    const status = String(row.status);
+    if (status === "sent") return { outcome: "already_sent" as const };
+    if (status === "processing") return { outcome: "in_progress" as const };
+    if (status === "pending") {
+      await tx.execute(
+        "UPDATE email_outbox SET next_attempt_at = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
+        [nowIso, nowIso, id]
+      );
+      return { outcome: "requeued" as const };
+    }
+
+    const upd = await tx.execute(
+      `UPDATE email_outbox
+       SET status = 'pending',
+           lease_token = NULL,
+           lease_expires_at = NULL,
+           attempt_count = 0,
+           last_error = NULL,
+           next_attempt_at = ?,
+           updated_at = ?
+       WHERE id = ? AND status IN ('failed', 'permanent_failed')`,
+      [nowIso, nowIso, id]
+    );
+    return upd.rowCount === 1
+      ? { outcome: "requeued" as const }
+      : { outcome: "in_progress" as const };
+  });
 }
 
 // --- Durable Storage Deletion Queue (N-3) ---
