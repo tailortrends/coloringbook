@@ -289,13 +289,16 @@ export function AdminEmailsOperations({ data, onRefresh }: AdminEmailsOperations
           </h2>
           <div className="admin-filter-row">
             <input
+              id="outbox-search"
+              name="outboxSearch"
               type="search"
-              placeholder="Filter recipient or type…"
+              placeholder="Search recipient or type…"
               value={outboxSearch}
               onChange={(e) => setOutboxSearch(e.target.value)}
               aria-label="Filter email outbox"
               style={{
-                padding: "0.45rem 0.7rem",
+                minWidth: "220px",
+                padding: "0.45rem 0.75rem",
                 borderRadius: "8px",
                 border: "1px solid rgba(255,255,255,0.18)",
                 background: "rgba(10,12,34,0.65)",
@@ -303,11 +306,13 @@ export function AdminEmailsOperations({ data, onRefresh }: AdminEmailsOperations
               }}
             />
             <select
+              id="outbox-status-filter"
+              name="outboxStatusFilter"
               value={outboxFilter}
               onChange={(e) => setOutboxFilter(e.target.value)}
               aria-label="Filter outbox by status"
               style={{
-                padding: "0.45rem 0.7rem",
+                padding: "0.45rem 1.8rem 0.45rem 0.75rem",
                 borderRadius: "8px",
                 border: "1px solid rgba(255,255,255,0.18)",
                 background: "rgba(10,12,34,0.65)",
@@ -324,22 +329,21 @@ export function AdminEmailsOperations({ data, onRefresh }: AdminEmailsOperations
           </div>
         </div>
         <div className="table-wrap">
-          <table className="data-table">
+          <table className="data-table" style={{ fontSize: "0.82rem" }}>
             <thead>
               <tr>
-                <th>Type</th>
-                <th>Recipient</th>
-                <th>Status</th>
-                <th>Attempts</th>
-                <th>Next / Updated</th>
-                <th>Last Error</th>
-                <th>Action</th>
+                <th style={{ padding: "0.6rem 0.65rem" }}>Email</th>
+                <th style={{ padding: "0.6rem 0.65rem" }}>Status</th>
+                <th style={{ padding: "0.6rem 0.55rem", whiteSpace: "nowrap" }}>Tries</th>
+                <th style={{ padding: "0.6rem 0.65rem" }}>Next / Updated</th>
+                <th style={{ padding: "0.6rem 0.65rem" }}>Error</th>
+                <th style={{ padding: "0.6rem 0.65rem", textAlign: "right" }}>Action</th>
               </tr>
             </thead>
             <tbody>
               {filteredOutbox.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="admin-sub">
+                  <td colSpan={6} className="admin-sub">
                     No email outbox entries match the current filter.
                   </td>
                 </tr>
@@ -349,27 +353,26 @@ export function AdminEmailsOperations({ data, onRefresh }: AdminEmailsOperations
                   const isBusy = busyAction === `retry:${item.id}`;
                   return (
                     <tr key={item.id}>
-                      <td>
-                        <div>{item.emailType}</div>
+                      <td style={{ padding: "0.6rem 0.65rem", overflowWrap: "anywhere" }}>
+                        <div style={{ fontWeight: 600 }}>{item.recipient}</div>
                         <div className="admin-note" title={item.idempotencyKey}>
-                          {item.subject}
+                          {item.emailType} &bull; {item.subject}
                         </div>
                       </td>
-                      <td>{item.recipient}</td>
-                      <td>
+                      <td style={{ padding: "0.6rem 0.65rem", whiteSpace: "nowrap" }}>
                         <span className={outboxBadgeClass(item.status)}>{item.status}</span>
                       </td>
-                      <td>
-                        {item.attemptCount} / {item.maxAttempts}
+                      <td style={{ padding: "0.6rem 0.55rem", whiteSpace: "nowrap" }}>
+                        {item.attemptCount}/{item.maxAttempts}
                       </td>
-                      <td>
-                        <div className="admin-note">Next: {formatTs(item.nextAttemptAt)}</div>
-                        <div className="admin-note">Upd: {formatTs(item.updatedAt)}</div>
+                      <td style={{ padding: "0.6rem 0.65rem", whiteSpace: "nowrap" }}>
+                        <div className="admin-note">N: {formatTs(item.nextAttemptAt)}</div>
+                        <div className="admin-note">U: {formatTs(item.updatedAt)}</div>
                       </td>
-                      <td style={{ maxWidth: "240px", wordBreak: "break-word" }}>
+                      <td style={{ padding: "0.6rem 0.65rem", maxWidth: "180px", overflowWrap: "anywhere" }}>
                         {item.lastError || "—"}
                       </td>
-                      <td>
+                      <td style={{ padding: "0.6rem 0.65rem", textAlign: "right", whiteSpace: "nowrap" }}>
                         {canRetry ? (
                           <button
                             type="button"
@@ -400,11 +403,13 @@ export function AdminEmailsOperations({ data, onRefresh }: AdminEmailsOperations
           </h2>
           <div className="admin-filter-row">
             <select
+              id="alerts-severity-filter"
+              name="alertsSeverityFilter"
               value={alertFilter}
               onChange={(e) => setAlertFilter(e.target.value)}
               aria-label="Filter operational alerts"
               style={{
-                padding: "0.45rem 0.7rem",
+                padding: "0.45rem 1.8rem 0.45rem 0.75rem",
                 borderRadius: "8px",
                 border: "1px solid rgba(255,255,255,0.18)",
                 background: "rgba(10,12,34,0.65)",
@@ -420,21 +425,20 @@ export function AdminEmailsOperations({ data, onRefresh }: AdminEmailsOperations
           </div>
         </div>
         <div className="table-wrap">
-          <table className="data-table">
+          <table className="data-table" style={{ fontSize: "0.82rem" }}>
             <thead>
               <tr>
-                <th>Severity</th>
-                <th>Category</th>
-                <th>Message</th>
-                <th>Source</th>
-                <th>Created</th>
-                <th>Action</th>
+                <th style={{ padding: "0.6rem 0.65rem" }}>Severity</th>
+                <th style={{ padding: "0.6rem 0.65rem" }}>Category &amp; Source</th>
+                <th style={{ padding: "0.6rem 0.65rem" }}>Message</th>
+                <th style={{ padding: "0.6rem 0.65rem" }}>Created</th>
+                <th style={{ padding: "0.6rem 0.65rem", textAlign: "right" }}>Action</th>
               </tr>
             </thead>
             <tbody>
               {filteredAlerts.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="admin-sub">
+                  <td colSpan={5} className="admin-sub">
                     {alertFilter === "unacknowledged"
                       ? "No unacknowledged operational alerts."
                       : "No operational alerts match the current filter."}
@@ -445,16 +449,18 @@ export function AdminEmailsOperations({ data, onRefresh }: AdminEmailsOperations
                   const isBusy = busyAction === `ack:${alert.id}`;
                   return (
                     <tr key={alert.id}>
-                      <td>
+                      <td style={{ padding: "0.6rem 0.65rem", whiteSpace: "nowrap" }}>
                         <span className={alertBadgeClass(alert.severity)}>{alert.severity}</span>
                       </td>
-                      <td>{alert.category}</td>
-                      <td style={{ maxWidth: "320px", wordBreak: "break-word" }}>{alert.message}</td>
-                      <td>
-                        <code style={{ fontSize: "0.78rem" }}>{alert.sourceId || "—"}</code>
+                      <td style={{ padding: "0.6rem 0.65rem", overflowWrap: "anywhere" }}>
+                        <div style={{ fontWeight: 600 }}>{alert.category}</div>
+                        <div className="admin-note">
+                          <code style={{ fontSize: "0.75rem" }}>{alert.sourceId || "—"}</code>
+                        </div>
                       </td>
-                      <td>{formatTs(alert.createdAt)}</td>
-                      <td>
+                      <td style={{ padding: "0.6rem 0.65rem", overflowWrap: "anywhere" }}>{alert.message}</td>
+                      <td style={{ padding: "0.6rem 0.65rem", whiteSpace: "nowrap" }}>{formatTs(alert.createdAt)}</td>
+                      <td style={{ padding: "0.6rem 0.65rem", textAlign: "right", whiteSpace: "nowrap" }}>
                         {alert.acknowledgedAt ? (
                           <span className="admin-note">Ack {formatTs(alert.acknowledgedAt)}</span>
                         ) : (
@@ -484,11 +490,13 @@ export function AdminEmailsOperations({ data, onRefresh }: AdminEmailsOperations
             Delivery History ({filteredDeliveries.length})
           </h2>
           <select
+            id="delivery-status-filter"
+            name="deliveryStatusFilter"
             value={deliveryFilter}
             onChange={(e) => setDeliveryFilter(e.target.value)}
             aria-label="Filter delivery history by status"
             style={{
-              padding: "0.45rem 0.7rem",
+              padding: "0.45rem 1.8rem 0.45rem 0.75rem",
               borderRadius: "8px",
               border: "1px solid rgba(255,255,255,0.18)",
               background: "rgba(10,12,34,0.65)",
