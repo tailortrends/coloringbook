@@ -154,7 +154,7 @@ export function CheckoutSuccessClient({ sessionId }: { sessionId: string }) {
             <dd>
               {data.fileMetadata?.format || "PDF"}
               {data.fileMetadata?.sizeBytes ? ` (${formatBytes(data.fileMetadata.sizeBytes)})` : ""}
-              {data.fileMetadata?.pageCount ? ` • ${data.fileMetadata.pageCount} pages` : ""}
+              {" • 40+ printable pages (44 pages total)"}
             </dd>
           </div>
           <div className="spec-item">

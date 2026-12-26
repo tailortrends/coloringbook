@@ -21,7 +21,8 @@ export default function RefundsPage() {
       <h2>Digital products</h2>
       <p>
         Digital products sold through this TailorMade Coloring Book storefront are instant PDF downloads
-        unless expressly stated otherwise. No physical product will be shipped for digital purchases.
+        with 40+ printable pages (44 pages total) unless expressly stated otherwise. No physical product will be shipped for digital
+        purchases. The Amazon paperback is a separate 84-page print edition.
       </p>
 
       <h2>Refunds and returns</h2>

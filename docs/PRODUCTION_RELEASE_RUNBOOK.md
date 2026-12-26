@@ -16,7 +16,7 @@ This runbook covers the exact owner-approved steps required to move **Space Expl
 | Private Storage | Vercel Private Blob (`tmcb-store-staging-private`, `access: "private"`, `iad1`) | Needs dedicated prod private Blob or R2/S3 |
 | Payments | Stripe Sandbox (`sk_test_...`, `ALLOW_LIVE_STRIPE=false`) | Not enabled |
 | Email | Simulated (`EMAIL_PROVIDER=local`) | Needs Resend + verified DNS |
-| Digital Asset | `v1` active `STAGING TEST EDITION` + `v2` inactive 85-page candidate PDF | Needs owner approval & activation |
+| Digital Asset | `v1` active `STAGING TEST EDITION` + inactive candidate PDF | Needs owner approval & activation of the 44-page digital edition |
 
 ---
 
@@ -63,8 +63,8 @@ Once DNS verifies green in Resend:
 ## 4. Digital Book Final Approval
 
 1. Log in to `/admin` > **Digital Assets**.
-2. Securely preview and download candidate `v2` (`space-explorers-digital-edition-CANDIDATE.pdf`, 85 pages: standalone cover + 84 interior pages including 41 blank reverse KDP pages so Answer Key refs 15, 31, 59, 69 stay exact).
-3. **Optional v2 enhancement:** Confirm whether you want to keep the 41 blank reverse pages (easier single-sided printing) or produce a compact digital-only edition (44 pages) with updated Answer Key page references.
+2. Securely preview and download the candidate digital PDF. The customer digital download is **40+ printable pages (44 pages total)**. Do not describe the digital PDF as 80+ or 84 pages.
+3. The Amazon paperback is a separate **84 pages total** single-sided print edition. Keep digital and paperback page counts distinct in customer copy.
 4. Confirm Tailor Trends LLC holds full commercial distribution rights for all artwork, fonts, and layout elements.
 5. In Production `/admin` > **Digital Assets**, upload the approved final PDF, mark `isTestEdition = false`, preview it, and click **Activate**.
 

@@ -4,6 +4,12 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { PurchaseButton } from "@/components/PurchaseButton";
 import { PreviewGallery } from "@/components/PreviewGallery";
 import { AmazonPaperbackLink } from "@/components/AmazonPaperbackLink";
+import {
+  DIGITAL_PDF_PAGE_COUNT_LABEL,
+  PAPERBACK_FORMAT_LABEL,
+  PAPERBACK_PAGE_COUNT_LABEL,
+  PAPERBACK_PRICE_USD,
+} from "@/lib/edition-specs";
 import { formatBytes, formatDimensionsInches, formatUsd } from "@/lib/money";
 import { INITIAL_PRODUCT_ID } from "@/lib/db/schema";
 import type { ProductRecord, PublicAssetSummary, StoreSettingsRecord } from "@/lib/types";
@@ -47,14 +53,23 @@ export function StorefrontView({
     settings.checkoutEnabled &&
     assetReady;
 
+  const digitalPageCountLabel = isFlagship
+    ? DIGITAL_PDF_PAGE_COUNT_LABEL
+    : asset?.pageCount
+      ? `${asset.pageCount} pages`
+      : "page count verified from the attached PDF";
+  const flagshipDescription = isFlagship
+    ? `Blast off into a world of astronauts, friendly robots, imaginative planets, and creative space adventures. Download the printable PDF with ${DIGITAL_PDF_PAGE_COUNT_LABEL} and print the pages you love at home.`
+    : product.description;
+
   const faqs = [
     {
       q: "Is this a physical book?",
-      a: "This storefront sells a $6.99 instant printable PDF download. A paperback edition is sold separately on Amazon. Digital checkout on this website does not ship a physical book.",
+      a: `This storefront sells a $6.99 instant printable PDF download with ${DIGITAL_PDF_PAGE_COUNT_LABEL}. A paperback edition (${PAPERBACK_PAGE_COUNT_LABEL}, ${PAPERBACK_FORMAT_LABEL}) is sold separately on Amazon for ${PAPERBACK_PRICE_USD}. Digital checkout on this website does not ship a physical book.`,
     },
     {
       q: "What file format will I receive?",
-      a: "You will receive a standard PDF file that opens in free PDF readers on desktop computers, tablets, and phones.",
+      a: `You will receive a standard PDF file with ${DIGITAL_PDF_PAGE_COUNT_LABEL}. It opens in free PDF readers on desktop computers, tablets, and phones.`,
     },
     {
       q: "How do I download the book after purchasing?",
@@ -92,7 +107,7 @@ export function StorefrontView({
     },
     {
       q: "Can I buy a paperback instead?",
-      a: "Yes. Use Buy Paperback on Amazon to purchase the printed edition on Amazon. Paperback checkout is handled by Amazon and is separate from the $6.99 PDF Stripe checkout on this website.",
+      a: `Yes. Use Buy Paperback on Amazon to purchase the printed edition (${PAPERBACK_PAGE_COUNT_LABEL}, ${PAPERBACK_FORMAT_LABEL}, ${PAPERBACK_PRICE_USD}). Paperback checkout is handled by Amazon and is separate from the $6.99 PDF Stripe checkout on this website.`,
     },
     {
       q: "How can I contact support?",
@@ -104,7 +119,7 @@ export function StorefrontView({
     "@context": "https://schema.org",
     "@type": "Product",
     name: product.title,
-    description: product.description,
+    description: `${flagshipDescription} Digital PDF: ${digitalPageCountLabel}.`,
     image: product.coverImage,
     brand: {
       "@type": "Brand",
@@ -148,7 +163,7 @@ export function StorefrontView({
                 )}
               </h1>
 
-              <p className="hero-sub">{product.description}</p>
+              <p className="hero-sub">{flagshipDescription}</p>
 
               <div className="price-row">
                 <span className="price-tag">
@@ -156,7 +171,7 @@ export function StorefrontView({
                   <span className="price-currency">USD</span>
                 </span>
                 <span className="price-meta">
-                  One-time purchase • Instant PDF download • Paperback available on Amazon
+                  One-time purchase • Instant PDF download • {DIGITAL_PDF_PAGE_COUNT_LABEL} • Paperback available on Amazon
                   {category ? ` • ${category}` : ""}
                   {ageRange ? ` • ${ageRange}` : ""}
                 </span>
@@ -179,10 +194,8 @@ export function StorefrontView({
                   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
                   <span>
                     {asset?.isTestEdition
-                      ? `Test Edition PDF attached (${asset.pageCount} pages — replace with final PDF before live launch)`
-                      : asset?.pageCount
-                        ? `Verified PDF edition: ${asset.pageCount} pages${dimensionsFormatted ? ` • ${dimensionsFormatted}` : ""}`
-                        : "Delivered securely as a downloadable PDF after payment"}
+                      ? `Digital PDF: ${digitalPageCountLabel}. Test Edition PDF currently attached — replace with the final PDF before live launch`
+                      : `Digital PDF: ${digitalPageCountLabel}${dimensionsFormatted ? ` • ${dimensionsFormatted}` : ""}`}
                   </span>
                 </li>
               </ul>
@@ -204,8 +217,9 @@ export function StorefrontView({
               <p className="digital-disclosure">
                 <span aria-hidden="true">📄</span>
                 <span>
-                  The $6.99 checkout on this page is a digital PDF download. No physical product
-                  is shipped for PDF orders. Paperback copies are sold separately on Amazon. Digital
+                  The $6.99 checkout on this page is a digital PDF download with {DIGITAL_PDF_PAGE_COUNT_LABEL}.
+                  No physical product is shipped for PDF orders. The Amazon paperback is a separate
+                  {` ${PAPERBACK_PAGE_COUNT_LABEL} ${PAPERBACK_FORMAT_LABEL}`}. Digital
                   sales are generally final after successful download. Please review our{" "}
                   <Link href="/refunds" style={{ color: "var(--cyan)", textDecoration: "underline" }}>
                     Refund Policy
@@ -389,9 +403,8 @@ export function StorefrontView({
                 <div className="spec-item">
                   <dt>Page Count</dt>
                   <dd>
-                    {asset?.pageCount
-                      ? `${asset.pageCount} pages${asset.isTestEdition ? " (Test PDF)" : ""}`
-                      : "Pending final PDF upload"}
+                    {digitalPageCountLabel}
+                    {asset?.isTestEdition ? " (test PDF attached)" : ""}
                   </dd>
                 </div>
                 <div className="spec-item">
@@ -544,7 +557,8 @@ export function StorefrontView({
               <div>
                 <h2 id="final-cta-heading">{product.title}</h2>
                 <p>
-                  {priceFormatted} USD instant PDF download, or buy the paperback on Amazon.
+                  {priceFormatted} USD instant PDF download ({DIGITAL_PDF_PAGE_COUNT_LABEL}), or buy the
+                  paperback on Amazon ({PAPERBACK_PAGE_COUNT_LABEL}, {PAPERBACK_FORMAT_LABEL}).
                   PDF checkout does not ship a physical product. Digital sales are generally
                   final after successful download (
                   <Link href="/refunds" style={{ color: "var(--cyan)", textDecoration: "underline" }}>

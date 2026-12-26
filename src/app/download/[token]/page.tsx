@@ -5,6 +5,7 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { validateDownloadToken } from "@/lib/download/service";
 import { getStoreSettings } from "@/lib/db/repository";
 import { formatBytes, formatDimensionsInches } from "@/lib/money";
+import { DIGITAL_PDF_PAGE_COUNT_LABEL } from "@/lib/edition-specs";
 
 export const metadata: Metadata = {
   title: "Download Your Coloring Book",
@@ -87,7 +88,7 @@ export default async function DownloadPage(context: {
               <div className="spec-item">
                 <dt>Pages &amp; Size</dt>
                 <dd>
-                  {asset.pageCount ? `${asset.pageCount} pages` : "PDF"}
+                  {DIGITAL_PDF_PAGE_COUNT_LABEL}
                   {dimensions ? ` • ${dimensions}` : ""}
                 </dd>
               </div>

@@ -15,7 +15,7 @@ export const INITIAL_PREVIEW_IMAGES = [
     label: "Space Missions",
     title: "Space Missions Preview Page",
     caption:
-      "Low-resolution preview featuring Nova and Beep preparing for a cosmic launch. The full downloaded edition includes the complete printable pages.",
+      "Low-resolution preview featuring Nova and Beep preparing for a cosmic launch. The full downloaded PDF includes 40+ printable pages (44 pages total).",
     alt: "Coloring page preview showing Nova the astronaut and Beep the robot near a rocket",
     fit: "cover" as const,
     accent: "cyan" as const,
@@ -349,7 +349,7 @@ export function initSchema(db: DatabaseSync): void {
       INITIAL_PRODUCT_SLUG,
       "Space Explorers: The Great Cosmic Adventure",
       "Digital Printable Coloring & Activity Book",
-      "Blast off into a world of astronauts, friendly robots, imaginative planets, and creative space adventures. Download your printable PDF coloring book and print the pages you love at home.",
+      "Blast off into a world of astronauts, friendly robots, imaginative planets, and creative space adventures. Download the printable PDF with 40+ printable pages (44 pages total) and print the pages you love at home.",
       699,
       "/images/space-explorers/02_cover_upgraded.jpg",
       JSON.stringify([

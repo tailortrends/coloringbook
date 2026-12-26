@@ -110,7 +110,7 @@ export async function POST(request: Request) {
             unit_amount: product.priceCents, // Authoritative server-side integer cents
             product_data: {
               name: product.title,
-              description: "Digital PDF download. No physical product will be shipped.",
+              description: "Digital PDF download with 40+ printable pages (44 pages total). No physical product will be shipped.",
             },
           },
           quantity: 1,

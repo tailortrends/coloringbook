@@ -16,6 +16,10 @@ import {
   isNextBuildPhase,
 } from "@/lib/env";
 import { AMAZON_PAPERBACK_URL } from "@/lib/amazon";
+import {
+  DIGITAL_PDF_PAGE_COUNT_LABEL,
+  PAPERBACK_PAGE_COUNT_LABEL,
+} from "@/lib/edition-specs";
 import { getPrivateStorage, S3PrivateStorage } from "@/lib/storage/private-storage";
 import { closeDbForTests, getDb, INITIAL_PRODUCT_ID } from "@/lib/db/schema";
 import {
@@ -324,6 +328,45 @@ describe("Stripe live/test credential isolation", () => {
     expect(active).not.toContain("sk_live_");
     expect(active).not.toContain("prod_Vry5Mtvh3e3w4O");
     expect(active).not.toContain("prod_VrzBbDP0FbPnOR");
+  });
+
+  it("keeps digital PDF page counts distinct from the Amazon paperback page count", () => {
+    expect(DIGITAL_PDF_PAGE_COUNT_LABEL).toBe("40+ printable pages (44 pages total)");
+    expect(PAPERBACK_PAGE_COUNT_LABEL).toBe("84 pages total");
+
+    const customerFiles = [
+      "src/components/StorefrontView.tsx",
+      "src/components/SiteFooter.tsx",
+      "src/app/layout.tsx",
+      "src/app/terms/page.tsx",
+      "src/app/refunds/page.tsx",
+      "src/lib/email/mailer.ts",
+      "src/lib/edition-specs.ts",
+    ];
+    for (const file of customerFiles) {
+      const src = fs.readFileSync(path.resolve(process.cwd(), file), "utf8");
+      expect(src).not.toMatch(/80\+/);
+      expect(src).not.toMatch(/digital.{0,40}84 pages/i);
+    }
+
+    const storefront = fs.readFileSync(path.resolve(process.cwd(), "src/components/StorefrontView.tsx"), "utf8");
+    expect(storefront).toContain("DIGITAL_PDF_PAGE_COUNT_LABEL");
+    expect(storefront).toContain("PAPERBACK_PAGE_COUNT_LABEL");
+    expect(storefront).not.toContain("80+");
+
+    const footer = fs.readFileSync(path.resolve(process.cwd(), "src/components/SiteFooter.tsx"), "utf8");
+    expect(footer).toContain("40+ printable");
+    expect(footer).toContain("44 pages total");
+    expect(footer).toContain("84-page");
+
+    const layout = fs.readFileSync(path.resolve(process.cwd(), "src/app/layout.tsx"), "utf8");
+    expect(layout).toContain("40+ printable pages (44 pages total)");
+    expect(layout).toContain("84-page paperback");
+
+    const email = fs.readFileSync(path.resolve(process.cwd(), "src/lib/email/mailer.ts"), "utf8");
+    expect(email).toContain("40+ printable pages (44 pages total)");
+    expect(email).not.toContain("80+");
+    expect(email).not.toContain("84 pages");
   });
 
   it("does not start Stripe checkout for paperback Amazon purchases", async () => {

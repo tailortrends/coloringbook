@@ -229,7 +229,7 @@ async function runPostgresMigrations(pool: Pool, forceCheck = false): Promise<vo
         INITIAL_PRODUCT_SLUG,
         "Space Explorers: The Great Cosmic Adventure",
         "Digital Printable Coloring & Activity Book",
-        "Blast off into a world of astronauts, friendly robots, imaginative planets, and creative space adventures. Download your printable PDF coloring book and print the pages you love at home.",
+        "Blast off into a world of astronauts, friendly robots, imaginative planets, and creative space adventures. Download the printable PDF with 40+ printable pages (44 pages total) and print the pages you love at home.",
         "/images/space-explorers/02_cover_upgraded.jpg",
         JSON.stringify([
           "/images/space-explorers/02_cover_upgraded.jpg",

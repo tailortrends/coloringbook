@@ -19,8 +19,9 @@ export function SiteFooter({
             </span>
             <p>
               Independent coloring and activity books published by Tailor Trends LLC.
-              This storefront sells instant $6.99 printable PDF downloads. Paperback copies
-              are sold separately on Amazon and are not shipped by this website.
+              This storefront sells instant $6.99 printable PDF downloads with 40+ printable
+              pages (44 pages total). The Amazon paperback is a separate 84-page single-sided
+              print edition and is not shipped by this website.
             </p>
           </div>
 

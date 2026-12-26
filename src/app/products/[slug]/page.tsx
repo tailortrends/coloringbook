@@ -27,7 +27,7 @@ export async function generateMetadata(context: {
   }
   return {
     title: `${product.title} (${formatUsd(product.priceCents)})`,
-    description: `${product.description} Digital PDF download. No physical product shipped.`,
+    description: `${product.description} Digital PDF download with 40+ printable pages (44 pages total). No physical product shipped.`,
     alternates: { canonical: `/products/${product.slug}` },
   };
 }

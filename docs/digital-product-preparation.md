@@ -20,7 +20,7 @@ To allow safe end-to-end testing of checkout, webhooks, private storage, streami
 ## Checklist Before Uploading the Final Customer PDF
 1. Export a **digital-edition** PDF (NOT the KDP full-wrap cover spread with spine/barcode/crop marks).
 2. Remove blank KDP production filler pages, printer bleed marks, and printer-only instructions.
-3. Verify page count, ordering, orientation, line crispness, and embedded fonts.
+3. Verify page count, ordering, orientation, line crispness, and embedded fonts. The customer digital PDF is 40+ printable pages (44 pages total). The Amazon paperback is 84 pages total.
 4. Confirm cover artwork matches the digital edition (note: existing `02_cover_upgraded.jpg` displays *"Ages 4+ • Jumbo Coloring & Activity Book"*).
 5. Add a clean front cover page, optional welcome page, all coloring/activity pages, simple printing instructions, copyright/personal-use notice, and support email (`tailormadecoloringbook@gmail.com`).
 6. Upload via `/admin` → **Digital Assets** with **Label as TEST EDITION** unchecked. The server automatically verifies `%PDF-` header, parses page count and dimensions, computes SHA-256, stores it privately, and sets it active.

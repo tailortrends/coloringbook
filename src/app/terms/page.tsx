@@ -21,13 +21,14 @@ export default function TermsPage() {
 
       <h2>Digital products</h2>
       <p>
-        Checkout on this website sells downloadable digital PDF files. Instant digital delivery begins
-        after Stripe confirms payment. No physical book is printed or shipped for a digital purchase.
+        Checkout on this website sells downloadable digital PDF files with 40+ printable pages
+        (44 pages total). Instant digital delivery begins after Stripe confirms payment. No physical
+        book is printed or shipped for a digital purchase.
       </p>
 
       <h2>Paperback edition</h2>
       <p>
-        A paperback edition is sold separately on Amazon at{" "}
+        A paperback edition (84 pages total, single-sided print edition) is sold separately on Amazon at{" "}
         <a href={AMAZON_PAPERBACK_URL} target="_blank" rel="noopener noreferrer" style={{ color: "var(--cyan)" }}>
           {AMAZON_PAPERBACK_URL}
         </a>

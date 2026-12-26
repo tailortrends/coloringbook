@@ -79,7 +79,7 @@ export function renderPurchaseEmail(params: {
     </p>
     <p style="margin:0 0 10px;font-size:14px;"><strong>Important details:</strong></p>
     <ul style="margin:0 0 16px;padding-left:20px;font-size:14px;color:#c9c3ec;">
-      <li>This is a digital PDF download. No physical book will be shipped.</li>
+      <li>This is a digital PDF download with 40+ printable pages (44 pages total). No physical book will be shipped.</li>
       <li>Open the file in any standard PDF reader and print only the pages you want.</li>
       <li>Your link stays active for up to ${params.expiryDays} days (${params.maxDownloads} downloads).</li>
       <li>Sales are generally final after successful download. See our <a href="${escapeHtml(derivedRefundUrl)}" style="color:#5ce1f6;">Refund Policy</a>.</li>
@@ -93,7 +93,7 @@ export function renderPurchaseEmail(params: {
     `Order number: ${params.orderNumber}`,
     `Download page: ${params.downloadPageUrl}`,
     "",
-    "This is a digital PDF download. No physical book will be shipped.",
+    "This is a digital PDF download with 40+ printable pages (44 pages total). No physical book will be shipped.",
     `Your link stays active for up to ${params.expiryDays} days (${params.maxDownloads} downloads).`,
     `Sales are generally final after successful download. Refund Policy: ${derivedRefundUrl}`,
     `Need help? Contact ${params.supportEmail}`,
