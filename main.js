@@ -8,8 +8,8 @@
     heroLine1: "Little Artists.",
     heroLine2: "Big Adventures.",
     heroSubtitle:
-      "Screen-free fun packed with 80+ coloring book pages, plus a few fun mazes and puzzles for ages 4+.",
-    check1: "80+ coloring book pages with a few mazes & puzzles",
+      "Screen-free fun packed with 84 pages total, plus a few fun mazes and puzzles for ages 4+.",
+    check1: "84 pages total with a few mazes & puzzles",
     check2: "Single-sided printing to help prevent bleed-through",
     check3: "Crayon- & colored-pencil-friendly paper — great screen-free travel gift",
     heroPrimaryCta: "Buy on Amazon",
@@ -31,7 +31,7 @@
 
     insideHeading: "Look Inside the Adventure!",
     insideSubtitle:
-      "80+ coloring book pages with a few fun mazes and cosmic puzzles — click any page to zoom in.",
+      "84 pages total with a few fun mazes and cosmic puzzles — click any page to zoom in.",
     inside0Label: "Space Missions",
     inside0Title: "Space Missions Coloring Page",
     inside0Caption:
@@ -51,9 +51,9 @@
     lifestylePrimaryImage: "public/images/space-explorers/03_lifestyle_desk_crayons.jpg",
 
     benefitsHeading: "Made for Little Space Explorers",
-    benefit0Title: "80+ Coloring & Activity Pages",
+    benefit0Title: "84 Pages Total",
     benefit0Body:
-      "80+ coloring book pages with a few fun mazes and puzzles tailored for ages 4+.",
+      "84 pages total with a few fun mazes and puzzles tailored for ages 4+.",
     benefit1Title: "Single-Sided Printing",
     benefit1Body:
       "Every illustration is printed single-sided to help prevent bleed-through.",
@@ -66,7 +66,7 @@
 
     bannerTitle: "Ready for a Cosmic Adventure?",
     bannerSubtitle:
-      "Get 80+ coloring book pages with mazes and puzzles on Amazon today.",
+      "Get 84 pages total with mazes and puzzles on Amazon today.",
     bannerCta: "Buy on Amazon",
   };
 
@@ -355,7 +355,7 @@
         `.sheet{max-width:760px;padding:18px;text-align:center;}img{max-width:100%;max-height:85vh;object-fit:contain;}` +
         `p{margin:8px 0 0;font-size:12px;color:#444;}@media print{button{display:none;}}</style></head>` +
         `<body><div class="sheet"><img src="${absoluteImg}" alt="${item.title}">` +
-        `<p>Sample page from <strong>Space Explorers: The Great Cosmic Adventure</strong> (Ages 4+ • 80+ Pages) by Tailor Trends</p>` +
+        `<p>Sample page from <strong>Space Explorers: The Great Cosmic Adventure</strong> (Ages 4–6 • 84 Pages Total) by Tailor Trends</p>` +
         `<p><button onclick="window.print()">Print Page</button></p></div>` +
         `<script>window.addEventListener('load',()=>setTimeout(()=>window.print(),250));<\/script></body></html>`
     );

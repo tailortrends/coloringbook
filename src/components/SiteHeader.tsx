@@ -1,0 +1,65 @@
+import Link from "next/link";
+import { AmazonPaperbackLink } from "@/components/AmazonPaperbackLink";
+import { BRAND_NAME } from "@/lib/edition-specs";
+import { formatUsd } from "@/lib/money";
+
+interface SiteHeaderProps {
+  priceCents?: number;
+  announcement?: string;
+  showTestBanner?: boolean;
+  testPdfAttached?: boolean;
+  ctaHref?: string;
+}
+
+export function SiteHeader({
+  priceCents = 699,
+  announcement = "",
+  showTestBanner = false,
+  testPdfAttached = false,
+  ctaHref = "/products/space-explorers",
+}: SiteHeaderProps) {
+  return (
+    <>
+      {(showTestBanner || testPdfAttached) && (
+        <div className="top-banner top-banner-test" role="status">
+          {showTestBanner
+            ? "TEST STOREFRONT MODE — No real payments are charged. Configure verified live credentials only when ready to launch."
+            : "STAGING NOTICE — A test PDF is currently attached for review."}
+          {showTestBanner && testPdfAttached ? " A test PDF is currently attached for staging review." : ""}
+        </div>
+      )}
+      {announcement && (
+        <div className="top-banner" role="status">
+          {announcement}
+        </div>
+      )}
+      <header className="site-nav" id="top">
+        <div className="nav-inner">
+          <Link href="/" className="brand" aria-label={`${BRAND_NAME} — home`}>
+            <span className="brand-mark" aria-hidden="true">✦</span>
+            <span className="brand-title">{BRAND_NAME}</span>
+          </Link>
+
+          <nav className="nav-links" aria-label="Primary navigation">
+            <Link href="/#look-inside">Look Inside</Link>
+            <Link href="/#meet-crew">Meet the Crew</Link>
+            <Link href="/#how-it-works">How It Works</Link>
+            <Link href="/#faq">FAQ</Link>
+          </nav>
+
+          <div className="nav-cta-group">
+            <AmazonPaperbackLink size="sm" compactOnMobile />
+            <Link
+              href={ctaHref}
+              className="btn-gold btn-sm"
+              aria-label={`Get PDF — Digital Edition — ${formatUsd(priceCents)}`}
+            >
+              <span className="header-cta-desktop" aria-hidden="true">Digital Edition — {formatUsd(priceCents)}</span>
+              <span className="header-cta-mobile" aria-hidden="true">Get PDF</span>
+            </Link>
+          </div>
+        </div>
+      </header>
+    </>
+  );
+}

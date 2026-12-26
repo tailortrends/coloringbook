@@ -1,0 +1,47 @@
+{
+  "name": "tailormade-coloring-book-store",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src scripts tests",
+    "test": "vitest run",
+    "test:pg": "RUN_PG_TESTS=1 vitest run tests/postgres.integration.test.ts --testTimeout=45000",
+    "test:watch": "vitest",
+    "seed:test-pdf": "tsx scripts/generate-test-pdf.ts",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "storage:cleanup-orphans": "tsx scripts/cleanup-orphans.ts",
+    "admin:hash-password": "tsx scripts/hash-password.ts",
+    "admin:set-password": "tsx scripts/set-admin-password.ts"
+  },
+  "dependencies": {
+    "@neon/config": "^1.19.0",
+    "@neon/env": "^2.1.32",
+    "@vercel/blob": "^3.0.1",
+    "next": "^15.3.3",
+    "pdf-lib": "^1.17.1",
+    "pg": "^8.23.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "stripe": "^18.2.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "^3.3.7",
+    "@types/node": "^22.15.30",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^15.5.12",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "postcss": "8.5.35"
+  }
+}

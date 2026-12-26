@@ -1,0 +1,163 @@
+# Firebase App Hosting configuration for TailorMade Coloring Book (project: tmcb-a3907)
+# Status: PREPARED ONLY — NOT deployed, Blaze NOT enabled, live checkout DISABLED.
+# Vercel ignores this file completely, preserving coloringbook-gv5f as fallback.
+#
+# Official schema reference: https://firebase.google.com/docs/app-hosting/configure
+# Node.js runtime: Next.js 15 on Node.js 22+ (managed by Firebase App Hosting buildpacks).
+#
+# Before deploying:
+#   1. Disable the public `r2.dev` dev URL on Cloudflare R2 bucket `tmcb-digital-store-production`.
+#   2. Create each commented Secret Manager secret below via:
+#        npx -y firebase-tools@latest apphosting:secrets:set <NAME> --project tmcb-a3907
+#   3. Keep ALLOW_LIVE_STRIPE set to "false" until controlled launch sign-off.
+#   4. Leave STRIPE_PRODUCT_ID / STRIPE_PRICE_ID empty during test-mode pre-launch so checkout
+#      uses authoritative inline price_data. Live IDs must not be paired with test Stripe keys.
+#      Canonical live pair currently referenced by this repo (owner must confirm before live):
+#        prod_Vry5Mtvh3e3w4O / price_1UqE95FSDs6svZdEqIMs3AGl
+#      Duplicate live product created later (do not use until owner chooses):
+#        prod_VrzBbDP0FbPnOR / price_1UqdEKFSDs6svZdEQD9FBeHE
+
+runConfig:
+  cpu: 1
+  memoryMiB: 512
+  minInstances: 0
+  maxInstances: 3
+  concurrency: 80
+
+env:
+  - variable: APP_ENV
+    value: production
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: PUBLIC_APP_URL
+    value: https://www.tailormadecoloringbook.com
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: ALLOW_LIVE_STRIPE
+    value: "false"
+    availability:
+      - RUNTIME
+  - variable: MAX_PDF_UPLOAD_MB
+    value: "60"
+    availability:
+      - RUNTIME
+  - variable: PRIVATE_STORAGE_PROVIDER
+    value: s3
+    availability:
+      - RUNTIME
+  - variable: S3_BUCKET
+    value: tmcb-digital-store-production
+    availability:
+      - RUNTIME
+  - variable: S3_REGION
+    value: auto
+    availability:
+      - RUNTIME
+  # Account origin WITHOUT trailing bucket name; BUILD availability ensures next.config.ts
+  # includes this exact R2 origin in the Content-Security-Policy connect-src header.
+  - variable: S3_ENDPOINT
+    value: https://698174edfb518ad6d29ef84978141b1b.r2.cloudflarestorage.com
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: S3_FORCE_PATH_STYLE
+    value: "true"
+    availability:
+      - RUNTIME
+  - variable: EMAIL_PROVIDER
+    value: resend
+    availability:
+      - RUNTIME
+  - variable: EMAIL_FROM
+    value: "TailorMade Coloring Book <orders@tailormadecoloringbook.com>"
+    availability:
+      - RUNTIME
+  - variable: SUPPORT_EMAIL
+    value: tailormadecoloringbook@gmail.com
+    availability:
+      - RUNTIME
+  - variable: OWNER_NOTIFICATION_EMAIL
+    value: tailormadecoloringbook@gmail.com
+    availability:
+      - RUNTIME
+  - variable: ADMIN_EMAIL
+    value: tailormadecoloringbook@gmail.com
+    availability:
+      - RUNTIME
+  # STRIPE_PRODUCT_ID / STRIPE_PRICE_ID stay unset during test-mode pre-launch.
+  # Checkout then uses authoritative inline price_data from the database.
+  - variable: ANALYTICS_ENABLED
+    value: "false"
+    availability:
+      - RUNTIME
+  # Public Firebase web config for tmcb-a3907. Analytics stays disabled until owner approval.
+  - variable: NEXT_PUBLIC_FIREBASE_API_KEY
+    value: AIzaSyAWkk37Hsz-1v019Rfmba9vIUSPx4yy-ic
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
+    value: tmcb-a3907.firebaseapp.com
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    value: tmcb-a3907
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
+    value: tmcb-a3907.firebasestorage.app
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+    value: "1064236602467"
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_APP_ID
+    value: 1:1064236602467:web:56e0ae150d365b24c55456
+    availability:
+      - BUILD
+      - RUNTIME
+  - variable: NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID
+    value: G-V8TF7F33F4
+    availability:
+      - BUILD
+      - RUNTIME
+
+  # Secret Manager bindings (NO values in source control).
+  # Uncomment each block after creating the secret in project `tmcb-a3907`:
+  # - variable: DATABASE_URL
+  #   secret: DATABASE_URL
+  #   availability: [RUNTIME]
+  # - variable: S3_ACCESS_KEY_ID
+  #   secret: S3_ACCESS_KEY_ID
+  #   availability: [RUNTIME]
+  # - variable: S3_SECRET_ACCESS_KEY
+  #   secret: S3_SECRET_ACCESS_KEY
+  #   availability: [RUNTIME]
+  # - variable: STRIPE_SECRET_KEY
+  #   secret: STRIPE_SECRET_KEY
+  #   availability: [RUNTIME]
+  # - variable: STRIPE_PUBLISHABLE_KEY
+  #   secret: STRIPE_PUBLISHABLE_KEY
+  #   availability: [RUNTIME]
+  # - variable: STRIPE_WEBHOOK_SECRET
+  #   secret: STRIPE_WEBHOOK_SECRET
+  #   availability: [RUNTIME]
+  # - variable: RESEND_API_KEY
+  #   secret: RESEND_API_KEY
+  #   availability: [RUNTIME]
+  # - variable: ADMIN_PASSWORD_HASH
+  #   secret: ADMIN_PASSWORD_HASH
+  #   availability: [RUNTIME]
+  # - variable: ADMIN_SESSION_SECRET
+  #   secret: ADMIN_SESSION_SECRET
+  #   availability: [RUNTIME]
+  # - variable: DOWNLOAD_TOKEN_SECRET
+  #   secret: DOWNLOAD_TOKEN_SECRET
+  #   availability: [RUNTIME]
