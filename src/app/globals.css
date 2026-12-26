@@ -639,10 +639,18 @@ button, input, textarea, select { font: inherit; }
 /* WHAT YOU RECEIVE / BENEFITS */
 .benefits-layout {
   display: grid;
-  grid-template-columns: 0.94fr 1.06fr;
+  grid-template-columns: 0.9fr 1.1fr;
   gap: clamp(1.75rem, 4vw, 3rem);
-  align-items: center;
+  align-items: start;
 }
+.receive-lead {
+  margin-top: 0.7rem;
+  max-width: 38rem;
+  color: var(--text-muted);
+  font-size: 0.98rem;
+  line-height: 1.55;
+}
+.age-nowrap { white-space: nowrap; }
 .lifestyle-frame {
   border-radius: var(--radius-lg);
   overflow: hidden;
@@ -689,14 +697,14 @@ button, input, textarea, select { font: inherit; }
 
 /* SPECS TABLE */
 .specs-strip {
-  margin-top: 1.25rem;
-  padding: 1rem 1.2rem;
+  margin-top: 1.35rem;
+  padding: 1.05rem 1.15rem;
   border-radius: var(--radius-md);
   background: rgba(16, 17, 50, 0.85);
   border: 1px solid rgba(92, 225, 246, 0.28);
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
-  gap: 0.9rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem 1.1rem;
 }
 .spec-item dt { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cyan); font-weight: 800; }
 .spec-item dd { margin: 0.2rem 0 0; font-size: 0.92rem; font-weight: 700; color: #fff; }
@@ -954,8 +962,8 @@ button, input, textarea, select { font: inherit; }
 .edition-compare {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.9rem;
-  margin: 1.1rem 0 1.25rem;
+  gap: 1rem;
+  margin: 1.15rem 0 0;
 }
 .edition-card {
   padding: 1rem 1.05rem;
@@ -1268,18 +1276,19 @@ button, input, textarea, select { font: inherit; }
   .header-cta-desktop { display: none; }
   .header-cta-mobile { display: inline; }
   .nav-inner .btn-sm { padding: 0.48rem 0.85rem; font-size: 0.8rem; white-space: nowrap; flex-shrink: 0; }
-}
-@media (max-width: 360px) {
-  .nav-inner { gap: 0.4rem; width: min(100% - 1rem, 1140px); }
-  .nav-cta-group { gap: 0.35rem; }
-  .nav-inner .btn-sm { padding: 0.42rem 0.62rem; font-size: 0.74rem; }
   .gallery-grid { grid-template-columns: 1fr; max-width: 400px; margin: 0 auto; }
   .specs-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .receive-lead { margin-left: auto; margin-right: auto; }
   .benefits-grid-2x2, .steps-grid { grid-template-columns: 1fr; }
   .trust-grid { justify-content: center; }
   .cta-banner { text-align: center; justify-content: center; }
   .banner-actions { justify-content: center; }
   .book-showcase { width: min(100%, 260px); }
+}
+@media (max-width: 360px) {
+  .nav-inner { gap: 0.4rem; width: min(100% - 1rem, 1140px); }
+  .nav-cta-group { gap: 0.35rem; }
+  .nav-inner .btn-sm { padding: 0.42rem 0.62rem; font-size: 0.74rem; }
 }
 @media (max-width: 640px) {
   .hero-visual { padding: 1.25rem; min-height: 320px; overflow: hidden; }

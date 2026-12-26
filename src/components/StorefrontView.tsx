@@ -77,9 +77,8 @@ export function StorefrontView({
       : asset?.pageCount
         ? `${asset.pageCount} pages`
         : "page count verified from the attached PDF";
-  const digitalFileSizeLabel = assetReady && asset
-    ? formatBytes(asset.sizeBytes)
-    : "Available once the PDF is attached";
+  const digitalFileSizeLabel = assetReady && asset ? formatBytes(asset.sizeBytes) : null;
+  const digitalPageSizeLabel = dimensionsFormatted || "8.5 × 11 in";
   const flagshipDescription = isFlagship
     ? "Meet brave astronauts, friendly robots, and playful aliens on a printable adventure where every page is a new world waiting to be colored."
     : product.description;
@@ -427,35 +426,36 @@ export function StorefrontView({
                 />
               </div>
               <p className="mockup-caption">
-                Illustrative representation of printed pages at home. No physical book or crayons are shipped.
+                Printed pages shown for illustration. Digital orders do not ship a physical book.
               </p>
             </div>
 
             <div className="benefits-copy">
               <span className="section-eyebrow eyebrow-left">WHAT YOU RECEIVE</span>
               <h2 id="included-heading">Everything you need for your cosmic adventure</h2>
+              <p className="receive-lead">
+                Printable PDF for <span className="age-nowrap">{RECOMMENDED_AGE_RANGE}</span>. Paperback sold separately on Amazon.
+              </p>
 
               <dl className="specs-strip">
                 <div className="spec-item">
                   <dt>Format</dt>
-                  <dd>Printable Digital PDF</dd>
+                  <dd>Printable PDF</dd>
                 </div>
                 <div className="spec-item">
-                  <dt>Page Count</dt>
+                  <dt>Pages</dt>
                   <dd>{digitalPageCountLabel}</dd>
                 </div>
                 <div className="spec-item">
-                  <dt>Page Size</dt>
-                  <dd>{dimensionsFormatted || "Pending verification"}</dd>
+                  <dt>Page size</dt>
+                  <dd>{digitalPageSizeLabel}</dd>
                 </div>
-                <div className="spec-item">
-                  <dt>File Size</dt>
-                  <dd>{digitalFileSizeLabel}</dd>
-                </div>
-                <div className="spec-item">
-                  <dt>Recommended Age</dt>
-                  <dd>{RECOMMENDED_AGE_RANGE}</dd>
-                </div>
+                {digitalFileSizeLabel ? (
+                  <div className="spec-item">
+                    <dt>File size</dt>
+                    <dd>{digitalFileSizeLabel}</dd>
+                  </div>
+                ) : null}
               </dl>
 
               <div className="edition-compare" aria-label="Digital Edition and Paperback Edition comparison">
@@ -463,10 +463,9 @@ export function StorefrontView({
                   <h3>{DIGITAL_EDITION_LABEL}</h3>
                   <p className="edition-price">{priceFormatted}</p>
                   <ul>
-                    <li>Printable PDF download</li>
+                    <li>Instant PDF download</li>
                     <li>{DIGITAL_PDF_PAGE_COUNT_LABEL}</li>
-                    <li>Instant access after checkout</li>
-                    <li>Print at home for personal use</li>
+                    <li>Print at home</li>
                   </ul>
                 </article>
                 <article className="edition-card edition-card-paperback">
@@ -475,43 +474,8 @@ export function StorefrontView({
                   <ul>
                     <li>Physical print copy</li>
                     <li>{PAPERBACK_PAGE_COUNT_LABEL}</li>
-                    <li>{PAPERBACK_FORMAT_LABEL}</li>
-                    <li>Sold separately on Amazon</li>
+                    <li>Single-sided pages</li>
                   </ul>
-                </article>
-              </div>
-
-              <div className="benefits-grid-2x2">
-                <article className="benefit-card">
-                  <div className="benefit-icon" aria-hidden="true">✦</div>
-                  <div>
-                    <h3>Digital PDF Delivery</h3>
-                    <p>Download immediately after payment confirmation—no shipping waits or delivery fees.</p>
-                  </div>
-                </article>
-                <article className="benefit-card">
-                  <div className="benefit-icon" aria-hidden="true">🖨</div>
-                  <div>
-                    <h3>Print What You Want</h3>
-                    <p>Print the entire file or reprint favorite pages at home for personal household use.</p>
-                  </div>
-                </article>
-                <article className="benefit-card">
-                  <div className="benefit-icon" aria-hidden="true">★</div>
-                  <div>
-                    <h3>Original Crew Artwork</h3>
-                    <p>Space scenes, astronauts, robots, alien worlds, and engaging maze activities.</p>
-                  </div>
-                </article>
-                <article className="benefit-card">
-                  <div className="benefit-icon" aria-hidden="true">🔒</div>
-                  <div>
-                    <h3>Private Access &amp; Recovery</h3>
-                    <p>
-                      If a link expires or an email is lost, visit Download Recovery with your checkout email.
-                      Eligible completed purchases receive a fresh secure access link that starts a new {settings.downloadExpiryDays}-day window. Downloads already used on the order still count toward the {settings.maxDownloads}-download limit.
-                    </p>
-                  </div>
                 </article>
               </div>
             </div>

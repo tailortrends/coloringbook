@@ -29,13 +29,18 @@ import {
 import { getPrivateStorage, S3PrivateStorage } from "@/lib/storage/private-storage";
 import { closeDbForTests, getDb, INITIAL_PRODUCT_ID } from "@/lib/db/schema";
 import {
+  activateDigitalAsset,
   createDigitalAsset,
   createPendingOrder,
+  getEntitlementByRawToken,
+  getProductById,
   getStoreSettings,
   issueEntitlementForOrder,
   recordDownloadEvent,
   updateOrderStatus,
 } from "@/lib/db/repository";
+import { POST as recoverPost } from "@/app/api/download/recover/route";
+import { resetRateLimitsForTests } from "@/lib/rate-limit";
 import { validateDownloadToken } from "@/lib/download/service";
 import { GET as downloadGet } from "@/app/api/download/[token]/route";
 import { POST as uploadUrlPost } from "@/app/api/admin/products/[id]/assets/upload-url/route";
@@ -441,6 +446,12 @@ describe("Stripe live/test credential isolation", () => {
     expect(storefront).toContain("RECOMMENDED_AGE_RANGE");
     expect(storefront).toContain("DIGITAL_CTA_LABEL");
     expect(storefront).toContain("Everything you need for your cosmic adventure");
+    expect(storefront).toContain("Printable PDF for");
+    expect(storefront).toContain("Paperback sold separately on Amazon.");
+    expect(storefront).not.toContain("Pending verification");
+    expect(storefront).not.toContain("Available once the PDF is attached");
+    expect(storefront).not.toContain("Private Access");
+    expect(storefront).not.toContain("benefits-grid-2x2");
     expect(storefront).toContain("A Universe Waiting for Color");
     expect(storefront).toContain("More than a coloring book. It&apos;s a little universe to explore.");
     expect(storefront).toContain("About the book");
@@ -606,5 +617,111 @@ describe("Stripe live/test credential isolation", () => {
     process.env.VERCEL_ENV = "preview";
     expect(isCustomerFacingProduction()).toBe(false);
     expect(isTestEditionBlockedForCustomers(true)).toBe(false);
+  });
+
+  it("keeps the prior active PDF when activation fails and preserves paid entitlements after replacement", async () => {
+    const storageDir = process.env.PRIVATE_STORAGE_DIR || path.join(tmpRoot, "private-storage");
+    fs.mkdirSync(path.join(storageDir, "space-explorers"), { recursive: true });
+    fs.writeFileSync(path.join(storageDir, "space-explorers/v1.pdf"), "%PDF-1.4 v1");
+    fs.writeFileSync(path.join(storageDir, "space-explorers/v2.pdf"), "%PDF-1.4 v2");
+
+    const v1 = await createDigitalAsset({
+      productId: INITIAL_PRODUCT_ID,
+      originalFilename: "v1.pdf",
+      storageProvider: "local",
+      privateStorageKey: "space-explorers/v1.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 12,
+      checksum: "c".repeat(64),
+      pageCount: 44,
+      pageWidthPt: 612,
+      pageHeightPt: 792,
+      orientation: "portrait",
+      isTestEdition: false,
+      setActive: true,
+    });
+    const v2 = await createDigitalAsset({
+      productId: INITIAL_PRODUCT_ID,
+      originalFilename: "v2.pdf",
+      storageProvider: "local",
+      privateStorageKey: "space-explorers/v2.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 12,
+      checksum: "d".repeat(64),
+      pageCount: 44,
+      pageWidthPt: 612,
+      pageHeightPt: 792,
+      orientation: "portrait",
+      isTestEdition: false,
+      setActive: false,
+    });
+
+    expect(await activateDigitalAsset(INITIAL_PRODUCT_ID, "missing-asset")).toBeNull();
+    expect((await getProductById(INITIAL_PRODUCT_ID))?.digitalAssetId).toBe(v1.id);
+
+    const order = await createPendingOrder({
+      productId: INITIAL_PRODUCT_ID,
+      amountSubtotal: 699,
+      currency: "usd",
+      stripeCheckoutSessionId: "cs_test_replace_pdf",
+      environment: "test",
+    });
+    await updateOrderStatus(order.id, {
+      paymentStatus: "paid",
+      fulfillmentStatus: "fulfilled",
+      customerEmail: "paid@example.com",
+      paidAt: new Date().toISOString(),
+    });
+    const issued = await issueEntitlementForOrder({
+      orderId: order.id,
+      digitalAssetId: v1.id,
+    });
+
+    await activateDigitalAsset(INITIAL_PRODUCT_ID, v2.id);
+    expect((await getProductById(INITIAL_PRODUCT_ID))?.digitalAssetId).toBe(v2.id);
+    const entitlement = await getEntitlementByRawToken(issued.rawToken);
+    expect(entitlement?.digitalAssetId).toBe(v1.id);
+    const download = await validateDownloadToken(issued.rawToken);
+    expect(download.ok).toBe(true);
+    if (download.ok) expect(download.asset.id).toBe(v1.id);
+  });
+
+  it("returns the same recovery response whether or not the email matches a paid order", async () => {
+    resetRateLimitsForTests();
+    const unknown = await recoverPost(
+      new Request("http://localhost:3000/api/download/recover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "nobody@example.com" }),
+      })
+    );
+    const unknownBody = (await unknown.json()) as { ok?: boolean; message?: string };
+    expect(unknown.status).toBe(200);
+    expect(unknownBody.ok).toBe(true);
+
+    const order = await createPendingOrder({
+      productId: INITIAL_PRODUCT_ID,
+      amountSubtotal: 699,
+      currency: "usd",
+      stripeCheckoutSessionId: "cs_test_recover_enum",
+      environment: "test",
+    });
+    await updateOrderStatus(order.id, {
+      paymentStatus: "paid",
+      fulfillmentStatus: "fulfilled",
+      customerEmail: "buyer@example.com",
+      paidAt: new Date().toISOString(),
+    });
+
+    const known = await recoverPost(
+      new Request("http://localhost:3000/api/download/recover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: "buyer@example.com" }),
+      })
+    );
+    const knownBody = (await known.json()) as { ok?: boolean; message?: string };
+    expect(known.status).toBe(200);
+    expect(knownBody).toEqual(unknownBody);
   });
 });
