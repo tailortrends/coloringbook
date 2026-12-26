@@ -13,7 +13,9 @@ import {
   LiveStripeGuardError,
   getBuildSafePublicAppUrl,
   getEnv,
+  isCustomerFacingProduction,
   isNextBuildPhase,
+  isTestEditionBlockedForCustomers,
 } from "@/lib/env";
 import { AMAZON_PAPERBACK_URL } from "@/lib/amazon";
 import nextConfig from "../next.config";
@@ -29,7 +31,10 @@ import { closeDbForTests, getDb, INITIAL_PRODUCT_ID } from "@/lib/db/schema";
 import {
   createDigitalAsset,
   createPendingOrder,
+  getStoreSettings,
   issueEntitlementForOrder,
+  recordDownloadEvent,
+  updateOrderStatus,
 } from "@/lib/db/repository";
 import { validateDownloadToken } from "@/lib/download/service";
 import { GET as downloadGet } from "@/app/api/download/[token]/route";
@@ -458,24 +463,147 @@ describe("Stripe live/test credential isolation", () => {
 
     const header = fs.readFileSync(path.resolve(process.cwd(), "src/components/SiteHeader.tsx"), "utf8");
     expect(header).toContain("Digital Edition —");
-    expect(header).toContain("Get PDF ·");
+    expect(header).toContain("Get PDF");
     expect(header).toContain("BRAND_NAME");
     expect(header).toContain("testPdfAttached");
+    expect(header).toContain("compactOnMobile");
+    expect(header.match(/<AmazonPaperbackLink/g)?.length).toBe(1);
+    expect(header.match(/className="btn-gold btn-sm"/g)?.length).toBe(1);
+
+    const amazon = fs.readFileSync(path.resolve(process.cwd(), "src/components/AmazonPaperbackLink.tsx"), "utf8");
+    expect(amazon).toContain('aria-label="Buy Paperback on Amazon"');
+    expect(amazon).toContain("compactOnMobile");
+
+    expect(storefront).toContain("Digital PDF delivered after payment. Paperback sold separately on Amazon.");
+    expect(storefront).toContain("Paperback purchases are handled by Amazon.");
+    expect(storefront).toContain("showRefundNote={false}");
+    expect(storefront).not.toContain("The paperback is sold separately on Amazon.");
+    expect(storefront).not.toContain("currently attached PDF measures");
+    expect(storefront).toContain("The Digital Edition is formatted for US Letter paper (8.5 × 11 inches).");
+    expect(storefront).toContain("starts a new ${settings.downloadExpiryDays}-day window");
+    expect(storefront).toContain("Downloads already used on the order still count toward");
 
     const footer = fs.readFileSync(path.resolve(process.cwd(), "src/components/SiteFooter.tsx"), "utf8");
+    expect(footer).toContain("Little explorers. Big adventures.");
     expect(footer).toContain("Imaginative coloring and activity books for curious young explorers");
     expect(footer).toContain("Recover a Download");
     expect(footer).toContain("© 2026");
     expect(footer).toContain("All rights reserved.");
 
     const recover = fs.readFileSync(path.resolve(process.cwd(), "src/app/recover/page.tsx"), "utf8");
-    expect(recover).toContain("Eligible completed purchases can receive a fresh secure access link");
-    expect(recover).toContain("30 days and 10 downloads");
+    expect(recover).toContain("Eligible completed purchases receive a fresh secure access link");
+    expect(recover).toContain("starts a new {settings.downloadExpiryDays}-day window");
+    expect(recover).toContain("Downloads already used on the order still count toward");
+    expect(recover).toContain("settings.maxDownloads");
+
+    const recoverRoute = fs.readFileSync(path.resolve(process.cwd(), "src/app/api/download/recover/route.ts"), "utf8");
+    expect(recoverRoute).toContain("revokeExisting: true");
+    expect(recoverRoute).toContain("issueEntitlementForOrder");
+
+    const entitlementIssuer = fs.readFileSync(path.resolve(process.cwd(), "src/lib/db/repository.ts"), "utf8");
+    expect(entitlementIssuer).toContain("settings.downloadExpiryDays * 24 * 60 * 60 * 1000");
+    expect(entitlementIssuer).toContain("download_count, created_at, revoked_at, last_downloaded_at");
+    expect(entitlementIssuer).toContain("orderAllowed >= entitlement.maximumDownloads");
+
+    const activate = fs.readFileSync(path.resolve(process.cwd(), "src/app/api/admin/assets/[id]/activate/route.ts"), "utf8");
+    expect(activate).toContain("isTestEditionBlockedForCustomers");
+    const checkout = fs.readFileSync(path.resolve(process.cwd(), "src/app/api/checkout/session/route.ts"), "utf8");
+    expect(checkout).toContain("isTestEditionBlockedForCustomers");
+    const download = fs.readFileSync(path.resolve(process.cwd(), "src/app/api/download/[token]/route.ts"), "utf8");
+    expect(download).toContain("isTestEditionBlockedForCustomers");
 
     const css = fs.readFileSync(path.resolve(process.cwd(), "src/app/globals.css"), "utf8");
     expect(css).toContain(".nav-cta-group .amazon-label-full");
     expect(css).toContain(".nav-inner .brand-title");
     expect(css).not.toMatch(/^\s*\.amazon-label-full \{ display: none; \}/m);
     expect(css).not.toMatch(/^\s*\.brand-title \{ display: none; \}/m);
+  });
+
+  it("issues a new recovery window while keeping the order download cap", async () => {
+    const settings = await getStoreSettings();
+    const storageDir = process.env.PRIVATE_STORAGE_DIR || path.join(tmpRoot, "private-storage");
+    fs.mkdirSync(path.join(storageDir, "space-explorers"), { recursive: true });
+    fs.writeFileSync(path.join(storageDir, "space-explorers/recovery-test.pdf"), "%PDF-1.4 recovery-test");
+    const asset = await createDigitalAsset({
+      productId: INITIAL_PRODUCT_ID,
+      originalFilename: "book.pdf",
+      storageProvider: "local",
+      privateStorageKey: "space-explorers/recovery-test.pdf",
+      mimeType: "application/pdf",
+      sizeBytes: 1234,
+      checksum: "b".repeat(64),
+      pageCount: 44,
+      pageWidthPt: 612,
+      pageHeightPt: 792,
+      orientation: "portrait",
+      isTestEdition: false,
+    });
+    const order = await createPendingOrder({
+      productId: INITIAL_PRODUCT_ID,
+      amountSubtotal: 699,
+      currency: "usd",
+      stripeCheckoutSessionId: "cs_test_recovery_window",
+      environment: "test",
+    });
+    await updateOrderStatus(order.id, {
+      paymentStatus: "paid",
+      fulfillmentStatus: "fulfilled",
+      customerEmail: "buyer@example.com",
+      paidAt: new Date().toISOString(),
+    });
+
+    const original = await issueEntitlementForOrder({
+      orderId: order.id,
+      digitalAssetId: asset.id,
+    });
+    const originalExpiry = new Date(original.entitlement.expiresAt).getTime();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const recovered = await issueEntitlementForOrder({
+      orderId: order.id,
+      digitalAssetId: asset.id,
+      revokeExisting: true,
+    });
+    expect(recovered.entitlement.downloadCount).toBe(0);
+    expect(recovered.entitlement.maximumDownloads).toBe(settings.maxDownloads);
+    expect(new Date(recovered.entitlement.expiresAt).getTime()).toBeGreaterThan(originalExpiry);
+    expect((await validateDownloadToken(original.rawToken)).ok).toBe(false);
+    expect((await validateDownloadToken(recovered.rawToken)).ok).toBe(true);
+
+    for (let i = 0; i < settings.maxDownloads; i += 1) {
+      await recordDownloadEvent({
+        entitlementId: recovered.entitlement.id,
+        orderId: order.id,
+        outcome: "allowed",
+      });
+    }
+    const afterCap = await issueEntitlementForOrder({
+      orderId: order.id,
+      digitalAssetId: asset.id,
+      revokeExisting: true,
+    });
+    const blocked = await validateDownloadToken(afterCap.rawToken);
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.reason).toBe("limit_reached");
+  });
+
+  it("blocks TEST EDITION customer fulfillment in production and live checkout", () => {
+    process.env.APP_ENV = "test";
+    delete process.env.VERCEL_ENV;
+    expect(isCustomerFacingProduction()).toBe(false);
+    expect(isTestEditionBlockedForCustomers(true)).toBe(false);
+
+    setProdRuntimeBase({
+      PRIVATE_STORAGE_PROVIDER: "vercel_blob",
+      BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_mock_token_123456",
+      ALLOW_LIVE_STRIPE: "false",
+    });
+    expect(isCustomerFacingProduction()).toBe(true);
+    expect(isTestEditionBlockedForCustomers(true)).toBe(true);
+    expect(isTestEditionBlockedForCustomers(false)).toBe(false);
+
+    process.env.VERCEL_ENV = "preview";
+    expect(isCustomerFacingProduction()).toBe(false);
+    expect(isTestEditionBlockedForCustomers(true)).toBe(false);
   });
 });

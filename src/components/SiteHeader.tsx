@@ -48,10 +48,14 @@ export function SiteHeader({
           </nav>
 
           <div className="nav-cta-group">
-            <AmazonPaperbackLink size="sm" />
-            <Link href={ctaHref} className="btn-gold btn-sm">
-              <span className="header-cta-desktop">Digital Edition — {formatUsd(priceCents)}</span>
-              <span className="header-cta-mobile">Get PDF · {formatUsd(priceCents)}</span>
+            <AmazonPaperbackLink size="sm" compactOnMobile />
+            <Link
+              href={ctaHref}
+              className="btn-gold btn-sm"
+              aria-label={`Digital Edition — ${formatUsd(priceCents)}`}
+            >
+              <span className="header-cta-desktop" aria-hidden="true">Digital Edition — {formatUsd(priceCents)}</span>
+              <span className="header-cta-mobile" aria-hidden="true">Get PDF</span>
             </Link>
           </div>
         </div>

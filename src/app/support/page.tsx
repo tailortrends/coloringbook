@@ -36,8 +36,13 @@ export default async function SupportPage() {
                 <Link href="/recover" style={{ color: "var(--cyan)" }}>Download Recovery page</Link>.
               </li>
               <li>
-                <strong>Link expired or reached download limit:</strong> Request a new link via Download
-                Recovery, or email support with your order number.
+                <strong>Link expired:</strong> Request a new link via Download Recovery. Eligible
+                completed purchases receive a fresh secure access link that starts a new download window.
+              </li>
+              <li>
+                <strong>Download limit reached:</strong> Recovery issues a new link, but downloads already
+                used on the order still count toward the download limit. Email support with your order
+                number if you need help.
               </li>
               <li>
                 <strong>Downloaded file won’t open:</strong> Make sure the file finished downloading

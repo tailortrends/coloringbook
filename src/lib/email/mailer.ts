@@ -123,7 +123,7 @@ export function renderRecoveryEmail(params: {
         Open Secure Download Page
       </a>
     </p>
-    <p style="margin:0;font-size:13px;color:#9d96cb;">This new link replaces any previous link for this order and remains active for ${params.expiryDays} days. If you didn't request this, you can safely ignore this email.</p>
+    <p style="margin:0;font-size:13px;color:#9d96cb;">This new link replaces any previous link for this order and starts a new ${params.expiryDays}-day download window. If you didn't request this, you can safely ignore this email.</p>
   `;
   const text = [
     "Here is your new download link.",

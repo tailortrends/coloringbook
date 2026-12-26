@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { getEnv, LiveStripeGuardError } from "@/lib/env";
+import { getEnv, isTestEditionBlockedForCustomers, LiveStripeGuardError } from "@/lib/env";
 import {
   attachStripeSessionToOrder,
   createPendingOrder,
@@ -73,6 +73,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Live payment mode is locked." }, { status: 503 });
     }
     return NextResponse.json({ error: "Server configuration error." }, { status: 500 });
+  }
+
+  if (isTestEditionBlockedForCustomers(activeAsset.isTestEdition, env)) {
+    return NextResponse.json(
+      { error: "The digital file for this product is not ready for fulfillment yet." },
+      { status: 503 }
+    );
   }
 
   const stripe = getStripeClient();

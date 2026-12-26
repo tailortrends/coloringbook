@@ -25,9 +25,11 @@ export default async function RecoverPage() {
             </h1>
             <p style={{ color: "var(--text-muted)", marginBottom: "1.4rem" }}>
               If a download link expires or an email is lost, enter the email address you used at
-              checkout. Eligible completed purchases can receive a fresh secure access link.
-              Download access remains limited to 30 days and 10 downloads. For your privacy, we
-              always display a generic confirmation message whether or not an order matches.
+              checkout. Eligible completed purchases receive a fresh secure access link. Recovery
+              replaces the previous link and starts a new {settings.downloadExpiryDays}-day window.
+              Downloads already used on the order still count toward the {settings.maxDownloads}-download
+              limit. For your privacy, we always display a generic confirmation message whether or not
+              an order matches.
             </p>
             <RecoverForm />
           </div>

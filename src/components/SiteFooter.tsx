@@ -17,6 +17,7 @@ export function SiteFooter({
               <span className="brand-mark" aria-hidden="true">✦</span>
               <span className="brand-title">{BRAND_NAME}</span>
             </span>
+            <p className="footer-tagline">Little explorers. Big adventures.</p>
             <p>
               Imaginative coloring and activity books for curious young explorers.
               Independent books published by {LEGAL_ENTITY}.

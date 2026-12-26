@@ -7,7 +7,7 @@ import {
   listProducts,
   toPublicAssetSummary,
 } from "@/lib/db/repository";
-import { getEnv } from "@/lib/env";
+import { getEnv, isCustomerFacingProduction } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +38,7 @@ export default async function HomePage() {
       settings={settings}
       showTestBanner={env.stripeMode !== "live"}
       catalogProducts={catalogProducts}
+      blockTestEdition={isCustomerFacingProduction(env)}
     />
   );
 }

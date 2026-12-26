@@ -13,6 +13,7 @@ import {
   validatePdfBuffer,
 } from "@/lib/pdf/validate";
 import { getPrivateStorage } from "@/lib/storage/private-storage";
+import { isTestEditionBlockedForCustomers } from "@/lib/env";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -84,6 +85,14 @@ export async function POST(
   const file = formData.get("file");
   const isTestEdition = formData.get("isTestEdition") === "true";
   const activateNow = formData.get("activateNow") === "true";
+  if (activateNow && isTestEditionBlockedForCustomers(isTestEdition)) {
+    return errJson(
+      409,
+      "TEST_EDITION_BLOCKED",
+      "A TEST EDITION PDF cannot be activated for production customer fulfillment.",
+      diagId
+    );
+  }
 
   if (!(file instanceof File)) {
     return errJson(

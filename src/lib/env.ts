@@ -279,6 +279,22 @@ export function isStagingOrPreview(env?: AppEnv): boolean {
   return e.APP_ENV !== "production" || e.vercelEnv === "preview";
 }
 
+/** Production customer fulfillment, excluding Vercel preview deployments. */
+export function isCustomerFacingProduction(env?: AppEnv): boolean {
+  if (!env && isNextBuildPhase()) {
+    return false;
+  }
+  const e = env || getEnv();
+  return e.stripeMode === "live" || (e.APP_ENV === "production" && e.vercelEnv !== "preview");
+}
+
+export function isTestEditionBlockedForCustomers(
+  isTestEdition: boolean,
+  env?: AppEnv
+): boolean {
+  return Boolean(isTestEdition) && isCustomerFacingProduction(env);
+}
+
 export function getRuntimeEnvironmentLabel(checkoutEnabled = true): string {
   const env = getEnv();
   if (env.APP_ENV === "production") {

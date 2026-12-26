@@ -5,6 +5,7 @@ import {
   rollbackDownloadReservation,
 } from "@/lib/db/repository";
 import { getPrivateStorage } from "@/lib/storage/private-storage";
+import { isTestEditionBlockedForCustomers } from "@/lib/env";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -42,6 +43,16 @@ export async function GET(
         status: statusMap[reservation.reason],
         headers: { "Cache-Control": "private, no-store, max-age=0" },
       }
+    );
+  }
+
+  if (isTestEditionBlockedForCustomers(reservation.asset.isTestEdition)) {
+    await rollbackDownloadReservation(reservation.entitlement.id, reservation.eventId).catch(
+      () => {}
+    );
+    return NextResponse.json(
+      { error: "The downloadable file is temporarily unavailable. Please contact support." },
+      { status: 503, headers: { "Cache-Control": "private, no-store, max-age=0" } }
     );
   }
 

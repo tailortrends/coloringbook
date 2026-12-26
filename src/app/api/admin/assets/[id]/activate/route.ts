@@ -6,6 +6,7 @@ import {
   recordAdminAuditLog,
 } from "@/lib/db/repository";
 import { getPrivateStorage } from "@/lib/storage/private-storage";
+import { isTestEditionBlockedForCustomers } from "@/lib/env";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,6 +22,13 @@ export async function POST(
   const existing = await getDigitalAssetById(id);
   if (!existing) {
     return NextResponse.json({ error: "Digital asset not found." }, { status: 404 });
+  }
+
+  if (isTestEditionBlockedForCustomers(existing.isTestEdition)) {
+    return NextResponse.json(
+      { error: "A TEST EDITION PDF cannot be activated for production customer fulfillment." },
+      { status: 409 }
+    );
   }
 
   const storage = getPrivateStorage();

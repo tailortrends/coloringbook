@@ -35,6 +35,7 @@ interface StorefrontViewProps {
   settings: StoreSettingsRecord;
   showTestBanner: boolean;
   catalogProducts?: ProductRecord[];
+  blockTestEdition?: boolean;
 }
 
 export function StorefrontView({
@@ -43,6 +44,7 @@ export function StorefrontView({
   settings,
   showTestBanner,
   catalogProducts = [],
+  blockTestEdition = false,
 }: StorefrontViewProps) {
   const isFlagship = product.id === INITIAL_PRODUCT_ID;
   const category = typeof product.metadata?.category === "string" ? product.metadata.category.trim() : "";
@@ -64,7 +66,8 @@ export function StorefrontView({
     product.status === "active" &&
     settings.storeStatus === "open" &&
     settings.checkoutEnabled &&
-    assetReady;
+    assetReady &&
+    !(blockTestEdition && asset?.isTestEdition);
 
   const liveCommercialAsset = Boolean(assetReady && asset && !asset.isTestEdition);
   const digitalPageCountLabel = liveCommercialAsset && asset?.pageCount
@@ -121,17 +124,15 @@ export function StorefrontView({
         },
         {
           q: "What paper size does it use?",
-          a: dimensionsFormatted
-            ? `The currently attached PDF measures ${dimensionsFormatted} (${asset?.orientation || "portrait"}). Most home printers can print using Actual Size or Fit-to-Page for US Letter or A4 paper—check your print preview first.`
-            : "Exact page dimensions are verified from the active digital PDF file and displayed in the specifications once a file is attached.",
+          a: "The Digital Edition is formatted for US Letter paper (8.5 × 11 inches). Most home printers can print using Actual Size or Fit-to-Page—check your print preview first.",
         },
         {
           q: "Can I download it again?",
-          a: `Your secure download link remains active for ${settings.downloadExpiryDays} days and up to ${settings.maxDownloads} downloads. If the link expires or you lose the email, visit Download Recovery with your checkout email. Eligible completed purchases can receive a fresh secure access link.`,
+          a: `Your secure download link remains active for ${settings.downloadExpiryDays} days and up to ${settings.maxDownloads} downloads. If the link expires or you lose the email, visit Download Recovery with your checkout email. Eligible completed purchases receive a fresh secure access link that starts a new ${settings.downloadExpiryDays}-day window. Downloads already used on the order still count toward the ${settings.maxDownloads}-download limit.`,
         },
         {
           q: "What if I lose my download email?",
-          a: "Visit Download Recovery and enter the email address you used at checkout. Eligible completed purchases can receive a fresh secure access link. Access is not unlimited: each recovered link still follows the download time and download-count limits.",
+          a: `Visit Download Recovery and enter the email address you used at checkout. Eligible completed purchases receive a fresh secure access link. Recovery replaces the previous link and starts a new ${settings.downloadExpiryDays}-day window. Downloads already used on the order still count toward the ${settings.maxDownloads}-download limit. If that limit has already been reached, contact support.`,
         },
       ],
     },
@@ -217,6 +218,7 @@ export function StorefrontView({
                   exactLabel={digitalCta}
                   size="lg"
                   disabled={!canPurchase}
+                  showRefundNote={false}
                 />
                 <AmazonPaperbackLink size="lg" />
                 <a href="#look-inside" className="btn-glass btn-lg">
@@ -225,7 +227,7 @@ export function StorefrontView({
               </div>
 
               <p className="paperback-note">
-                The paperback is sold separately on Amazon.
+                Digital PDF delivered after payment. Paperback sold separately on Amazon.
               </p>
             </div>
 
@@ -507,7 +509,7 @@ export function StorefrontView({
                     <h3>Private Access &amp; Recovery</h3>
                     <p>
                       If a link expires or an email is lost, visit Download Recovery with your checkout email.
-                      Eligible completed purchases can receive a fresh secure access link, within the {settings.downloadExpiryDays}-day / {settings.maxDownloads}-download limits.
+                      Eligible completed purchases receive a fresh secure access link that starts a new {settings.downloadExpiryDays}-day window. Downloads already used on the order still count toward the {settings.maxDownloads}-download limit.
                     </p>
                   </div>
                 </article>
@@ -629,8 +631,7 @@ export function StorefrontView({
               <div>
                 <h2 id="final-cta-heading">{product.title}</h2>
                 <p>
-                  Choose the {DIGITAL_EDITION_LABEL} for an instant printable PDF, or buy the
-                  {" "}{PAPERBACK_EDITION_LABEL} on Amazon. PDF checkout does not ship a physical product.
+                  Digital PDF delivered after payment. Paperback purchases are handled by Amazon.
                   Digital sales are generally final after successful download (
                   <Link href="/refunds" style={{ color: "var(--cyan)", textDecoration: "underline" }}>
                     Refund Policy
@@ -646,6 +647,7 @@ export function StorefrontView({
                   exactLabel={digitalCta}
                   size="lg"
                   disabled={!canPurchase}
+                  showRefundNote={false}
                 />
                 <AmazonPaperbackLink size="lg" />
                 <Link href="/recover" className="btn-glass">
