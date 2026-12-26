@@ -84,7 +84,7 @@ export function renderPurchaseEmail(params: {
       <li>Your link stays active for up to ${params.expiryDays} days (${params.maxDownloads} downloads).</li>
       <li>Sales are generally final after successful download. See our <a href="${escapeHtml(derivedRefundUrl)}" style="color:#5ce1f6;">Refund Policy</a>.</li>
     </ul>
-    <p style="margin:0;font-size:13px;color:#9d96cb;">If you ever lose this link, visit our download recovery page anytime using your purchase email.</p>
+    <p style="margin:0;font-size:13px;color:#9d96cb;">If this link expires or you lose this email, visit Download Recovery with your checkout email. Eligible completed purchases can receive a fresh secure access link.</p>
   `;
   const text = [
     "Thank you for your purchase!",

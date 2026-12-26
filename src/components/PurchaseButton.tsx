@@ -10,6 +10,7 @@ interface PurchaseButtonProps {
   size?: "sm" | "md" | "lg";
   disabled?: boolean;
   showRefundNote?: boolean;
+  exactLabel?: string;
 }
 
 export function PurchaseButton({
@@ -19,6 +20,7 @@ export function PurchaseButton({
   size = "lg",
   disabled = false,
   showRefundNote = true,
+  exactLabel,
 }: PurchaseButtonProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +66,7 @@ export function PurchaseButton({
         disabled={loading || disabled}
         aria-busy={loading}
       >
-        {loading ? "Redirecting to Secure Checkout..." : `${label} — ${priceFormatted}`}
+        {loading ? "Redirecting to Secure Checkout..." : exactLabel || `${label} — ${priceFormatted}`}
       </button>
       {showRefundNote && (
         <p

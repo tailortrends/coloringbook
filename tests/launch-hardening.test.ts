@@ -18,8 +18,11 @@ import {
 import { AMAZON_PAPERBACK_URL } from "@/lib/amazon";
 import nextConfig from "../next.config";
 import {
+  DIGITAL_CTA_LABEL,
   DIGITAL_PDF_PAGE_COUNT_LABEL,
+  PAPERBACK_CTA_LABEL,
   PAPERBACK_PAGE_COUNT_LABEL,
+  RECOMMENDED_AGE_RANGE,
 } from "@/lib/edition-specs";
 import { getPrivateStorage, S3PrivateStorage } from "@/lib/storage/private-storage";
 import { closeDbForTests, getDb, INITIAL_PRODUCT_ID } from "@/lib/db/schema";
@@ -274,7 +277,9 @@ describe("Legal pages, Amazon paperback placement, and checkout separation", () 
       path.resolve(process.cwd(), "src/components/AmazonPaperbackLink.tsx"),
       "utf8"
     );
-    expect(amazon).toContain("Buy Paperback on Amazon");
+    expect(amazon).toContain("PAPERBACK_CTA_LABEL");
+    const paperbackCta = fs.readFileSync(path.resolve(process.cwd(), "src/lib/edition-specs.ts"), "utf8");
+    expect(paperbackCta).toContain("Buy Paperback on Amazon ↗");
     expect(amazon).toContain('target="_blank"');
     expect(amazon).toContain('rel="noopener noreferrer"');
     expect(amazon).not.toContain("/api/checkout/session");
@@ -356,9 +361,12 @@ describe("Stripe live/test credential isolation", () => {
     expect(storefront).not.toContain("80+");
 
     const footer = fs.readFileSync(path.resolve(process.cwd(), "src/components/SiteFooter.tsx"), "utf8");
-    expect(footer).toContain("40+ printable");
-    expect(footer).toContain("44 pages total");
-    expect(footer).toContain("84-page");
+    expect(footer).toContain("Imaginative coloring and activity books for curious young explorers");
+    expect(footer).toContain("LEGAL_ENTITY");
+    const specs = fs.readFileSync(path.resolve(process.cwd(), "src/lib/edition-specs.ts"), "utf8");
+    expect(specs).toContain("Tailor Trends LLC");
+    expect(footer).not.toContain("40+ printable");
+    expect(footer).not.toContain("84-page");
 
     const layout = fs.readFileSync(path.resolve(process.cwd(), "src/app/layout.tsx"), "utf8");
     expect(layout).toContain("40+ printable pages (44 pages total)");
@@ -397,5 +405,71 @@ describe("Stripe live/test credential isolation", () => {
     expect(res.status).toBeGreaterThanOrEqual(400);
     const body = (await res.json()) as { checkoutUrl?: string };
     expect(body.checkoutUrl).toBeUndefined();
+  });
+
+  it("keeps Storefront V2 brand, age range, CTAs, and centralized test notices consistent", () => {
+    expect(RECOMMENDED_AGE_RANGE).toBe("Ages 4–6");
+    expect(DIGITAL_CTA_LABEL).toBe("Get the Digital Edition");
+    expect(PAPERBACK_CTA_LABEL).toBe("Buy Paperback on Amazon ↗");
+
+    const customerFiles = [
+      "src/components/StorefrontView.tsx",
+      "src/components/SiteHeader.tsx",
+      "src/components/SiteFooter.tsx",
+      "src/components/AmazonPaperbackLink.tsx",
+      "src/app/layout.tsx",
+      "src/app/recover/page.tsx",
+      "src/lib/edition-specs.ts",
+    ];
+    for (const file of customerFiles) {
+      const src = fs.readFileSync(path.resolve(process.cwd(), file), "utf8");
+      expect(src).not.toContain("Tailormade");
+      expect(src).not.toMatch(/4–8|4-8|6–12|6-12/);
+      expect(src).not.toContain("(test PDF attached)");
+      expect(src).not.toContain("restore access anytime");
+    }
+
+    const storefront = fs.readFileSync(path.resolve(process.cwd(), "src/components/StorefrontView.tsx"), "utf8");
+    expect(storefront).toContain("AN ADVENTURE BEYOND THE STARS");
+    expect(storefront).toContain("Big imagination starts in outer space.");
+    expect(storefront).toContain("Printable Digital PDF");
+    expect(storefront).toContain("RECOMMENDED_AGE_RANGE");
+    expect(storefront).toContain("DIGITAL_CTA_LABEL");
+    expect(storefront).toContain("Everything you need for your cosmic adventure");
+    expect(storefront).toContain("A Universe Waiting for Color");
+    expect(storefront).toContain("More than a coloring book. It&apos;s a little universe to explore.");
+    expect(storefront).toContain("About the book");
+    expect(storefront).toContain("Downloading & printing");
+    expect(storefront).toContain("Licensing & support");
+    expect(storefront).toContain("DIGITAL_PDF_PAGE_COUNT_LABEL");
+    expect(storefront).toContain("PAPERBACK_PAGE_COUNT_LABEL");
+    expect(storefront).not.toContain("Verified Digital Edition");
+    expect(storefront).not.toContain("Get the Digital Coloring Book");
+
+    const specs = fs.readFileSync(path.resolve(process.cwd(), "src/lib/edition-specs.ts"), "utf8");
+    expect(specs).toContain("Blast Off! — Space Missions");
+    expect(specs).toContain("Find Your Way — Spaceship Maze");
+    expect(specs).toContain("Beyond the Stars — Alien Worlds");
+    expect(specs).toContain("The Fearless Explorer");
+    expect(specs).toContain("Discovering new worlds.");
+    expect(specs).toContain("The Brilliant Little Robot");
+    expect(specs).toContain("Solving cosmic mazes.");
+    expect(specs).toContain("Finding the fun in everything.");
+
+    const header = fs.readFileSync(path.resolve(process.cwd(), "src/components/SiteHeader.tsx"), "utf8");
+    expect(header).toContain("Digital Edition —");
+    expect(header).toContain("Get PDF ·");
+    expect(header).toContain("BRAND_NAME");
+    expect(header).toContain("testPdfAttached");
+
+    const footer = fs.readFileSync(path.resolve(process.cwd(), "src/components/SiteFooter.tsx"), "utf8");
+    expect(footer).toContain("Imaginative coloring and activity books for curious young explorers");
+    expect(footer).toContain("Recover a Download");
+    expect(footer).toContain("© 2026");
+    expect(footer).toContain("All rights reserved.");
+
+    const recover = fs.readFileSync(path.resolve(process.cwd(), "src/app/recover/page.tsx"), "utf8");
+    expect(recover).toContain("Eligible completed purchases can receive a fresh secure access link");
+    expect(recover).toContain("30 days and 10 downloads");
   });
 });

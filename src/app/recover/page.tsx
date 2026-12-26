@@ -24,8 +24,10 @@ export default async function RecoverPage() {
               Lost your download link?
             </h1>
             <p style={{ color: "var(--text-muted)", marginBottom: "1.4rem" }}>
-              Enter the email address you used at checkout. For your privacy, we always display a
-              generic confirmation message whether or not an order matches.
+              If a download link expires or an email is lost, enter the email address you used at
+              checkout. Eligible completed purchases can receive a fresh secure access link.
+              Download access remains limited to 30 days and 10 downloads. For your privacy, we
+              always display a generic confirmation message whether or not an order matches.
             </p>
             <RecoverForm />
           </div>

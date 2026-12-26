@@ -11,7 +11,7 @@ export const metadata: Metadata = {
     template: "%s | TailorMade Coloring Book",
   },
   description:
-    "Printable coloring and activity book: Space Explorers: The Great Cosmic Adventure. $6.99 USD instant PDF download with 40+ printable pages (44 pages total), or buy the 84-page paperback on Amazon.",
+    "Printable coloring and activity book: Space Explorers: The Great Cosmic Adventure. Ages 4–6. $6.99 USD instant PDF download with 40+ printable pages (44 pages total), or buy the 84-page paperback on Amazon.",
   robots: isBuildSafeStagingOrPreview()
     ? { index: false, follow: false }
     : { index: true, follow: true },
@@ -20,7 +20,7 @@ export const metadata: Metadata = {
     siteName: "TailorMade Coloring Book",
     title: "Space Explorers: The Great Cosmic Adventure — Printable Digital Coloring Book",
     description:
-      "Download the printable space coloring book PDF for $6.99 USD. 40+ printable pages (44 pages total). Print the pages you want at home.",
+      "Download the printable space coloring book PDF for $6.99 USD. Ages 4–6. 40+ printable pages (44 pages total). Print the pages you want at home.",
     images: [
       {
         url: "/images/space-explorers/02_cover_upgraded.jpg",
@@ -34,7 +34,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "Space Explorers — Printable Digital Coloring Book ($6.99)",
     description:
-      "Digital PDF coloring and activity book by TailorMade Coloring Book. 40+ printable pages (44 pages total). Instant download after payment.",
+      "Digital PDF coloring and activity book by TailorMade Coloring Book. Ages 4–6. 40+ printable pages (44 pages total). Instant download after payment.",
     images: ["/images/space-explorers/02_cover_upgraded.jpg"],
   },
 };

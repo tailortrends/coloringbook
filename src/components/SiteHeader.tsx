@@ -1,11 +1,13 @@
 import Link from "next/link";
 import { AmazonPaperbackLink } from "@/components/AmazonPaperbackLink";
+import { BRAND_NAME } from "@/lib/edition-specs";
 import { formatUsd } from "@/lib/money";
 
 interface SiteHeaderProps {
   priceCents?: number;
   announcement?: string;
   showTestBanner?: boolean;
+  testPdfAttached?: boolean;
   ctaHref?: string;
 }
 
@@ -13,13 +15,17 @@ export function SiteHeader({
   priceCents = 699,
   announcement = "",
   showTestBanner = false,
+  testPdfAttached = false,
   ctaHref = "/products/space-explorers",
 }: SiteHeaderProps) {
   return (
     <>
-      {showTestBanner && (
+      {(showTestBanner || testPdfAttached) && (
         <div className="top-banner top-banner-test" role="status">
-          TEST STOREFRONT MODE — No real payments are charged. Configure verified live credentials only when ready to launch.
+          {showTestBanner
+            ? "TEST STOREFRONT MODE — No real payments are charged. Configure verified live credentials only when ready to launch."
+            : "STAGING NOTICE — A test PDF is currently attached for review."}
+          {showTestBanner && testPdfAttached ? " A test PDF is currently attached for staging review." : ""}
         </div>
       )}
       {announcement && (
@@ -29,9 +35,9 @@ export function SiteHeader({
       )}
       <header className="site-nav" id="top">
         <div className="nav-inner">
-          <Link href="/" className="brand" aria-label="Tailormade Coloring Book — home">
+          <Link href="/" className="brand" aria-label={`${BRAND_NAME} — home`}>
             <span className="brand-mark" aria-hidden="true">✦</span>
-            <span className="brand-title">Tailormade Coloring Book</span>
+            <span className="brand-title">{BRAND_NAME}</span>
           </Link>
 
           <nav className="nav-links" aria-label="Primary navigation">
@@ -44,7 +50,8 @@ export function SiteHeader({
           <div className="nav-cta-group">
             <AmazonPaperbackLink size="sm" />
             <Link href={ctaHref} className="btn-gold btn-sm">
-              Get PDF · {formatUsd(priceCents)}
+              <span className="header-cta-desktop">Digital Edition — {formatUsd(priceCents)}</span>
+              <span className="header-cta-mobile">Get PDF · {formatUsd(priceCents)}</span>
             </Link>
           </div>
         </div>

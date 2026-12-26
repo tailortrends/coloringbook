@@ -1,4 +1,5 @@
 import { AMAZON_PAPERBACK_URL } from "@/lib/amazon";
+import { PAPERBACK_CTA_LABEL } from "@/lib/edition-specs";
 
 interface AmazonPaperbackLinkProps {
   size?: "sm" | "md" | "lg";
@@ -14,8 +15,8 @@ export function AmazonPaperbackLink({ size = "lg", className = "" }: AmazonPaper
       target="_blank"
       rel="noopener noreferrer"
     >
-      <span className="amazon-label-full">Buy Paperback on Amazon</span>
-      <span className="amazon-label-short">Paperback</span>
+      <span className="amazon-label-full">{PAPERBACK_CTA_LABEL}</span>
+      <span className="amazon-label-short">Paperback ↗</span>
     </a>
   );
 }

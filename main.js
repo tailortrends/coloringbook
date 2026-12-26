@@ -355,7 +355,7 @@
         `.sheet{max-width:760px;padding:18px;text-align:center;}img{max-width:100%;max-height:85vh;object-fit:contain;}` +
         `p{margin:8px 0 0;font-size:12px;color:#444;}@media print{button{display:none;}}</style></head>` +
         `<body><div class="sheet"><img src="${absoluteImg}" alt="${item.title}">` +
-        `<p>Sample page from <strong>Space Explorers: The Great Cosmic Adventure</strong> (Ages 4+ • 84 Pages Total) by Tailor Trends</p>` +
+        `<p>Sample page from <strong>Space Explorers: The Great Cosmic Adventure</strong> (Ages 4–6 • 84 Pages Total) by Tailor Trends</p>` +
         `<p><button onclick="window.print()">Print Page</button></p></div>` +
         `<script>window.addEventListener('load',()=>setTimeout(()=>window.print(),250));<\/script></body></html>`
     );

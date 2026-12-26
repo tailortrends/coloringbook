@@ -315,6 +315,17 @@ button, input, textarea, select { font: inherit; }
   font-weight: 600;
   color: var(--cyan);
 }
+.hero-meta-line {
+  margin-top: 1.2rem;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--cyan);
+}
+.paperback-note {
+  margin-top: 0.75rem;
+  font-size: 0.86rem;
+  color: var(--text-dim);
+}
 .hero-checks {
   list-style: none;
   padding: 0;
@@ -542,6 +553,14 @@ button, input, textarea, select { font: inherit; }
 .crew-info h3 { font-family: var(--font-display); font-size: 1.2rem; color: var(--gold); }
 .crew-role { font-size: 0.84rem; font-weight: 700; color: #fff; margin-top: 0.15rem; }
 .crew-bio { font-size: 0.82rem; color: var(--text-muted); margin-top: 0.3rem; line-height: 1.4; }
+.crew-mission {
+  margin-top: 0.45rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--accent, var(--cyan));
+  line-height: 1.35;
+}
+.crew-mission span { color: #fff; font-weight: 800; }
 
 /* LOOK INSIDE GALLERY */
 .inside-section {
@@ -916,6 +935,79 @@ button, input, textarea, select { font: inherit; }
   flex-shrink: 0;
 }
 .amazon-label-short { display: none; }
+.header-cta-mobile { display: none; }
+.header-cta-desktop { display: inline; }
+.story-bridge-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+.edition-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+  margin: 1.1rem 0 1.25rem;
+}
+.edition-card {
+  padding: 1rem 1.05rem;
+  border-radius: var(--radius-md);
+  background: rgba(16, 17, 50, 0.72);
+  border: 1px solid rgba(92, 225, 246, 0.28);
+}
+.edition-card-paperback {
+  border-color: rgba(255, 219, 87, 0.32);
+}
+.edition-card h3 {
+  font-family: var(--font-display);
+  color: var(--gold);
+  font-size: 1.05rem;
+}
+.edition-price {
+  margin-top: 0.25rem;
+  font-weight: 800;
+  color: #fff;
+}
+.edition-card ul {
+  margin: 0.65rem 0 0;
+  padding-left: 1.1rem;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  display: grid;
+  gap: 0.28rem;
+}
+.faq-groups {
+  max-width: 820px;
+  margin: 0 auto;
+  display: grid;
+  gap: 1.4rem;
+}
+.faq-group-title {
+  font-family: var(--font-display);
+  color: var(--gold);
+  font-size: 1.15rem;
+  margin-bottom: 0.7rem;
+}
+.footer-columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(140px, 1fr));
+  gap: 1.25rem 1.75rem;
+}
+.footer-col {
+  display: grid;
+  gap: 0.45rem;
+  align-content: start;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+.footer-col h2 {
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold);
+  margin-bottom: 0.2rem;
+}
+.footer-col a { text-decoration: none; }
+.footer-col a:hover { color: var(--gold); text-decoration: underline; }
 
 /* FORMS */
 .form-stack { display: grid; gap: 1rem; }
@@ -1141,9 +1233,9 @@ button, input, textarea, select { font: inherit; }
   .hero-grid, .benefits-layout, .admin-shell { grid-template-columns: 1fr; }
   .hero-copy, .benefits-copy, .hero-visual { min-width: 0; }
   .hero-copy { text-align: center; }
-  .hero-sub, .hero-checks, .digital-disclosure, .checkout-error { margin-left: auto; margin-right: auto; text-align: left; max-width: 520px; }
+  .hero-sub, .hero-checks, .digital-disclosure, .hero-meta-line, .paperback-note, .checkout-error { margin-left: auto; margin-right: auto; text-align: left; max-width: 520px; }
   .price-row, .hero-actions { justify-content: center; }
-  .crew-grid { grid-template-columns: 1fr; }
+  .crew-grid, .story-bridge-grid, .edition-compare, .footer-columns { grid-template-columns: 1fr; }
   .eyebrow-left, .benefits-copy h2 { text-align: center; }
   .admin-mobile-toggle { display: inline-flex; }
   .admin-sidebar { display: none; position: static; }
@@ -1156,6 +1248,8 @@ button, input, textarea, select { font: inherit; }
   .brand-title { display: none; }
   .amazon-label-full { display: none; }
   .amazon-label-short { display: inline; }
+  .header-cta-desktop { display: none; }
+  .header-cta-mobile { display: inline; }
   .nav-inner .btn-sm { padding: 0.48rem 0.85rem; font-size: 0.8rem; white-space: nowrap; flex-shrink: 0; }
   .gallery-grid { grid-template-columns: 1fr; max-width: 400px; margin: 0 auto; }
   .specs-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }

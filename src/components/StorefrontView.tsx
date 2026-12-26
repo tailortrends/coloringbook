@@ -5,19 +5,26 @@ import { PurchaseButton } from "@/components/PurchaseButton";
 import { PreviewGallery } from "@/components/PreviewGallery";
 import { AmazonPaperbackLink } from "@/components/AmazonPaperbackLink";
 import {
+  DIGITAL_CTA_LABEL,
+  DIGITAL_EDITION_LABEL,
   DIGITAL_PDF_PAGE_COUNT_LABEL,
+  FLAGSHIP_CHARACTERS,
+  FLAGSHIP_PREVIEW_OVERRIDES,
+  PAPERBACK_EDITION_LABEL,
   PAPERBACK_FORMAT_LABEL,
   PAPERBACK_PAGE_COUNT_LABEL,
   PAPERBACK_PRICE_USD,
+  RECOMMENDED_AGE_RANGE,
 } from "@/lib/edition-specs";
 import { formatBytes, formatDimensionsInches, formatUsd } from "@/lib/money";
 import { INITIAL_PRODUCT_ID } from "@/lib/db/schema";
-import type { ProductRecord, PublicAssetSummary, StoreSettingsRecord } from "@/lib/types";
+import type { PreviewImageItem, ProductRecord, PublicAssetSummary, StoreSettingsRecord } from "@/lib/types";
 
 interface CharacterMeta {
   name: string;
   role: string;
   bio: string;
+  favoriteMission?: string;
   image: string;
   accent?: string;
 }
@@ -39,10 +46,16 @@ export function StorefrontView({
 }: StorefrontViewProps) {
   const isFlagship = product.id === INITIAL_PRODUCT_ID;
   const category = typeof product.metadata?.category === "string" ? product.metadata.category.trim() : "";
-  const ageRange = typeof product.metadata?.ageRange === "string" ? product.metadata.ageRange.trim() : "";
-  const shortDesc = typeof product.metadata?.shortDescription === "string" ? product.metadata.shortDescription.trim() : "";
   const priceFormatted = formatUsd(product.priceCents);
-  const characters = (product.metadata?.characters as CharacterMeta[] | undefined) || [];
+  const characters: CharacterMeta[] = isFlagship
+    ? FLAGSHIP_CHARACTERS
+    : ((product.metadata?.characters as CharacterMeta[] | undefined) || []);
+  const previewItems: PreviewImageItem[] = isFlagship
+    ? product.previewImages.map((item) => {
+        const override = FLAGSHIP_PREVIEW_OVERRIDES[item.src];
+        return override ? { ...item, ...override } : item;
+      })
+    : product.previewImages;
   const dimensionsFormatted = asset
     ? formatDimensionsInches(asset.pageWidthPt, asset.pageHeightPt)
     : null;
@@ -53,65 +66,91 @@ export function StorefrontView({
     settings.checkoutEnabled &&
     assetReady;
 
-  const digitalPageCountLabel = isFlagship
-    ? DIGITAL_PDF_PAGE_COUNT_LABEL
-    : asset?.pageCount
-      ? `${asset.pageCount} pages`
-      : "page count verified from the attached PDF";
+  const liveCommercialAsset = Boolean(assetReady && asset && !asset.isTestEdition);
+  const digitalPageCountLabel = liveCommercialAsset && asset?.pageCount
+    ? `${asset.pageCount} pages`
+    : isFlagship
+      ? DIGITAL_PDF_PAGE_COUNT_LABEL
+      : asset?.pageCount
+        ? `${asset.pageCount} pages`
+        : "page count verified from the attached PDF";
+  const digitalFileSizeLabel = assetReady && asset
+    ? formatBytes(asset.sizeBytes)
+    : "Available once the PDF is attached";
   const flagshipDescription = isFlagship
-    ? `Blast off into a world of astronauts, friendly robots, imaginative planets, and creative space adventures. Download the printable PDF with ${DIGITAL_PDF_PAGE_COUNT_LABEL} and print the pages you love at home.`
+    ? "Meet brave astronauts, friendly robots, and playful aliens on a printable adventure where every page is a new world waiting to be colored."
     : product.description;
+  const digitalCta = `${DIGITAL_CTA_LABEL} — ${priceFormatted}`;
 
-  const faqs = [
+  const faqGroups = [
     {
-      q: "Is this a physical book?",
-      a: `This storefront sells a $6.99 instant printable PDF download with ${DIGITAL_PDF_PAGE_COUNT_LABEL}. A paperback edition (${PAPERBACK_PAGE_COUNT_LABEL}, ${PAPERBACK_FORMAT_LABEL}) is sold separately on Amazon for ${PAPERBACK_PRICE_USD}. Digital checkout on this website does not ship a physical book.`,
+      title: "About the book",
+      items: [
+        {
+          q: "Who is this book for?",
+          a: `${product.title} is recommended for ${RECOMMENDED_AGE_RANGE}. It is a coloring and activity adventure with space scenes, friendly characters, and playful puzzles.`,
+        },
+        {
+          q: "Is this a physical book?",
+          a: `This website sells the ${DIGITAL_EDITION_LABEL}: a printable PDF you download after checkout. The ${PAPERBACK_EDITION_LABEL} is a separate physical print copy sold on Amazon. Digital checkout on this website does not ship a physical book.`,
+        },
+        {
+          q: "Can I buy a paperback instead?",
+          a: `Yes. Use Buy Paperback on Amazon to purchase the printed ${PAPERBACK_EDITION_LABEL} (${PAPERBACK_PAGE_COUNT_LABEL}, ${PAPERBACK_FORMAT_LABEL}, ${PAPERBACK_PRICE_USD}). Paperback checkout is handled by Amazon and is separate from the PDF checkout on this website.`,
+        },
+      ],
     },
     {
-      q: "What file format will I receive?",
-      a: `You will receive a standard PDF file with ${DIGITAL_PDF_PAGE_COUNT_LABEL}. It opens in free PDF readers on desktop computers, tablets, and phones.`,
+      title: "Downloading & printing",
+      items: [
+        {
+          q: "What file format will I receive?",
+          a: "You will receive a standard PDF of the Digital Edition. It opens in free PDF readers on desktop computers, tablets, and phones.",
+        },
+        {
+          q: "How do I download the book after purchasing?",
+          a: "After payment is confirmed by Stripe, you'll receive access to a secure download page and a confirmation email containing your personal download link.",
+        },
+        {
+          q: "Can I print the pages at home?",
+          a: "Yes. You can print the printable PDF on a standard home printer using your preferred paper and coloring supplies. Always check your printer preview before printing multiple pages.",
+        },
+        {
+          q: "Can I print only selected pages?",
+          a: "Yes. In your PDF reader's print dialog, simply select the specific page numbers you'd like to print.",
+        },
+        {
+          q: "What paper size does it use?",
+          a: dimensionsFormatted
+            ? `The currently attached PDF measures ${dimensionsFormatted} (${asset?.orientation || "portrait"}). Most home printers can print using Actual Size or Fit-to-Page for US Letter or A4 paper—check your print preview first.`
+            : "Exact page dimensions are verified from the active digital PDF file and displayed in the specifications once a file is attached.",
+        },
+        {
+          q: "Can I download it again?",
+          a: `Your secure download link remains active for ${settings.downloadExpiryDays} days and up to ${settings.maxDownloads} downloads. If the link expires or you lose the email, visit Download Recovery with your checkout email. Eligible completed purchases can receive a fresh secure access link.`,
+        },
+        {
+          q: "What if I lose my download email?",
+          a: "Visit Download Recovery and enter the email address you used at checkout. Eligible completed purchases can receive a fresh secure access link. Access is not unlimited: each recovered link still follows the download time and download-count limits.",
+        },
+      ],
     },
     {
-      q: "How do I download the book after purchasing?",
-      a: "After payment is confirmed by Stripe, you'll receive access to a secure download page and a confirmation email containing your personal download link.",
-    },
-    {
-      q: "Can I print the pages at home?",
-      a: "Yes. You can print the PDF on a standard home printer using your preferred paper and coloring supplies. Always check your printer preview before printing multiple pages.",
-    },
-    {
-      q: "Can I print only selected pages?",
-      a: "Yes. In your PDF reader's print dialog, simply select the specific page numbers you'd like to print.",
-    },
-    {
-      q: "What paper size does it use?",
-      a: dimensionsFormatted
-        ? `The currently attached PDF measures ${dimensionsFormatted} (${asset?.orientation || "portrait"}). Most home printers can print using Actual Size or Fit-to-Page for US Letter or A4 paper—check your print preview first.`
-        : "Exact page dimensions are verified from the active digital PDF file and displayed here once attached.",
-    },
-    {
-      q: "Can I download it again?",
-      a: `Your secure download link remains active for ${settings.downloadExpiryDays} days and up to ${settings.maxDownloads} downloads. If you need help after that, use Download Recovery or contact support.`,
-    },
-    {
-      q: "What if I lose my download email?",
-      a: "Visit our Download Recovery page and enter the email address you used at checkout. If a completed order exists, we'll send you a fresh secure link.",
-    },
-    {
-      q: "Can I share or resell the PDF?",
-      a: "The Digital Download License covers personal and household use only. Reselling, redistributing, or uploading the file to public sharing sites is not permitted. See our License page for the full terms.",
-    },
-    {
-      q: "What is the refund policy?",
-      a: "Digital PDF sales are generally final after successful download, except where we help with technical delivery problems, defective files, or duplicate charges, and except where consumer law requires otherwise. Paperback purchases follow Amazon’s policies. Please review the preview pages and Refund Policy before purchasing.",
-    },
-    {
-      q: "Can I buy a paperback instead?",
-      a: `Yes. Use Buy Paperback on Amazon to purchase the printed edition (${PAPERBACK_PAGE_COUNT_LABEL}, ${PAPERBACK_FORMAT_LABEL}, ${PAPERBACK_PRICE_USD}). Paperback checkout is handled by Amazon and is separate from the $6.99 PDF Stripe checkout on this website.`,
-    },
-    {
-      q: "How can I contact support?",
-      a: `Email us anytime at ${settings.supportEmail} or visit our Support page for troubleshooting tips and download recovery.`,
+      title: "Licensing & support",
+      items: [
+        {
+          q: "Can I share or resell the PDF?",
+          a: "The Digital Download License covers personal and household use only. Reselling, redistributing, or uploading the file to public sharing sites is not permitted. See our License page for the full terms.",
+        },
+        {
+          q: "What is the refund policy?",
+          a: "Digital PDF sales are generally final after successful download, except where we help with technical delivery problems, defective files, or duplicate charges, and except where consumer law requires otherwise. Paperback purchases follow Amazon’s policies. Please review the preview pages and Refund Policy before purchasing.",
+        },
+        {
+          q: "How can I contact support?",
+          a: `Email us at ${settings.supportEmail} or visit our Support page for troubleshooting tips and download recovery.`,
+        },
+      ],
     },
   ];
 
@@ -119,7 +158,7 @@ export function StorefrontView({
     "@context": "https://schema.org",
     "@type": "Product",
     name: product.title,
-    description: `${flagshipDescription} Digital PDF: ${digitalPageCountLabel}.`,
+    description: `${flagshipDescription} Digital PDF: ${digitalPageCountLabel}. ${RECOMMENDED_AGE_RANGE}.`,
     image: product.coverImage,
     brand: {
       "@type": "Brand",
@@ -145,6 +184,7 @@ export function StorefrontView({
         priceCents={product.priceCents}
         announcement={settings.announcementBanner}
         showTestBanner={showTestBanner}
+        testPdfAttached={Boolean(asset?.isTestEdition)}
         ctaHref="#buy"
       />
 
@@ -153,11 +193,11 @@ export function StorefrontView({
         <section className="hero" id="buy" aria-labelledby="hero-headline">
           <div className="container hero-grid">
             <div className="hero-copy">
-              <span className="hero-badge">✦ PRINTABLE PDF &amp; PAPERBACK COLORING BOOK</span>
+              <span className="hero-badge">✦ AN ADVENTURE BEYOND THE STARS</span>
 
               <h1 id="hero-headline">
                 {isFlagship ? (
-                  <>A Cosmic Adventure <em>Waiting to Be Colored</em></>
+                  <>Big imagination starts in outer space.</>
                 ) : (
                   <>{product.title}</>
                 )}
@@ -165,46 +205,16 @@ export function StorefrontView({
 
               <p className="hero-sub">{flagshipDescription}</p>
 
-              <div className="price-row">
-                <span className="price-tag">
-                  {priceFormatted}
-                  <span className="price-currency">USD</span>
-                </span>
-                <span className="price-meta">
-                  One-time purchase • Instant PDF download • {DIGITAL_PDF_PAGE_COUNT_LABEL} • Paperback available on Amazon
-                  {category ? ` • ${category}` : ""}
-                  {ageRange ? ` • ${ageRange}` : ""}
-                </span>
-              </div>
-
-              <ul className="hero-checks" aria-label="Key highlights">
-                <li>
-                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
-                  <span>Print the pages you want at home for personal use</span>
-                </li>
-                <li>
-                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
-                  <span>
-                    {isFlagship
-                      ? "Space-themed coloring scenes and activity mazes"
-                      : shortDesc || product.subtitle || "Printable digital coloring and activity pages"}
-                  </span>
-                </li>
-                <li>
-                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
-                  <span>
-                    {asset?.isTestEdition
-                      ? `Digital PDF: ${digitalPageCountLabel}. Test Edition PDF currently attached — replace with the final PDF before live launch`
-                      : `Digital PDF: ${digitalPageCountLabel}${dimensionsFormatted ? ` • ${dimensionsFormatted}` : ""}`}
-                  </span>
-                </li>
-              </ul>
+              <p className="hero-meta-line">
+                {priceFormatted} · Printable Digital PDF · {isFlagship ? RECOMMENDED_AGE_RANGE : category || RECOMMENDED_AGE_RANGE}
+              </p>
 
               <div className="hero-actions">
                 <PurchaseButton
                   productId={product.id}
-                  label="Get the Digital Coloring Book"
+                  label={DIGITAL_CTA_LABEL}
                   priceFormatted={priceFormatted}
+                  exactLabel={digitalCta}
                   size="lg"
                   disabled={!canPurchase}
                 />
@@ -214,18 +224,8 @@ export function StorefrontView({
                 </a>
               </div>
 
-              <p className="digital-disclosure">
-                <span aria-hidden="true">📄</span>
-                <span>
-                  The $6.99 checkout on this page is a digital PDF download with {DIGITAL_PDF_PAGE_COUNT_LABEL}.
-                  No physical product is shipped for PDF orders. The Amazon paperback is a separate
-                  {` ${PAPERBACK_PAGE_COUNT_LABEL} ${PAPERBACK_FORMAT_LABEL}`}. Digital
-                  sales are generally final after successful download. Please review our{" "}
-                  <Link href="/refunds" style={{ color: "var(--cyan)", textDecoration: "underline" }}>
-                    Refund Policy
-                  </Link>{" "}
-                  before purchasing.
-                </span>
+              <p className="paperback-note">
+                The paperback is sold separately on Amazon.
               </p>
             </div>
 
@@ -338,7 +338,7 @@ export function StorefrontView({
                       <div className="crew-avatar">
                         <img
                           src={member.image}
-                          alt={`${member.name} — ${member.role}`}
+                          alt={`${member.name}, ${member.role}`}
                           loading="lazy"
                         />
                       </div>
@@ -346,6 +346,11 @@ export function StorefrontView({
                         <h3>{member.name}</h3>
                         <p className="crew-role">{member.role}</p>
                         <p className="crew-bio">{member.bio}</p>
+                        {member.favoriteMission ? (
+                          <p className="crew-mission">
+                            <span>Favorite mission:</span> {member.favoriteMission}
+                          </p>
+                        ) : null}
                       </div>
                     </article>
                   );
@@ -360,14 +365,14 @@ export function StorefrontView({
           <div className="container">
             <div className="section-head">
               <span className="section-eyebrow">LOOK INSIDE</span>
-              <h2 id="inside-heading">Preview Selected Pages</h2>
+              <h2 id="inside-heading">A Universe Waiting for Color</h2>
               <p className="section-sub">
-                Select any preview to enlarge it. These are low-resolution preview images—your purchased PDF is delivered separately through a secure download link.
+                Tap a page to take a closer look. These previews are smaller samples; the printable PDF arrives separately after purchase.
               </p>
             </div>
 
             <PreviewGallery
-              items={product.previewImages}
+              items={previewItems}
               productId={product.id}
               priceFormatted={priceFormatted}
               purchaseDisabled={!canPurchase}
@@ -375,7 +380,40 @@ export function StorefrontView({
           </div>
         </section>
 
-        {/* SECTION 4: WHAT YOU RECEIVE */}
+        {/* SECTION 4: STORYTELLING BRIDGE */}
+        <section className="section" id="why-explore" aria-labelledby="bridge-heading">
+          <div className="container">
+            <div className="section-head">
+              <span className="section-eyebrow">WHY FAMILIES LOVE IT</span>
+              <h2 id="bridge-heading">More than a coloring book. It&apos;s a little universe to explore.</h2>
+            </div>
+            <div className="story-bridge-grid">
+              <article className="benefit-card">
+                <div className="benefit-icon" aria-hidden="true">✦</div>
+                <div>
+                  <h3>Imagination takes flight</h3>
+                  <p>Every blank page invites children to invent planets, rockets, and faraway friends.</p>
+                </div>
+              </article>
+              <article className="benefit-card">
+                <div className="benefit-icon" aria-hidden="true">★</div>
+                <div>
+                  <h3>Adventure on every page</h3>
+                  <p>Coloring scenes and playful mazes keep curious explorers moving through the story.</p>
+                </div>
+              </article>
+              <article className="benefit-card">
+                <div className="benefit-icon" aria-hidden="true">🖍</div>
+                <div>
+                  <h3>Creative time your way</h3>
+                  <p>Print one page or a whole afternoon of coloring, then reprint favorites whenever you like.</p>
+                </div>
+              </article>
+            </div>
+          </div>
+        </section>
+
+        {/* SECTION 5: WHAT YOU RECEIVE */}
         <section className="section" id="whats-included" aria-labelledby="included-heading">
           <div className="container benefits-layout">
             <div>
@@ -393,19 +431,16 @@ export function StorefrontView({
 
             <div className="benefits-copy">
               <span className="section-eyebrow eyebrow-left">WHAT YOU RECEIVE</span>
-              <h2 id="included-heading">Verified Digital Edition</h2>
+              <h2 id="included-heading">Everything you need for your cosmic adventure</h2>
 
               <dl className="specs-strip">
                 <div className="spec-item">
                   <dt>Format</dt>
-                  <dd>PDF Digital Download</dd>
+                  <dd>Printable Digital PDF</dd>
                 </div>
                 <div className="spec-item">
                   <dt>Page Count</dt>
-                  <dd>
-                    {digitalPageCountLabel}
-                    {asset?.isTestEdition ? " (test PDF attached)" : ""}
-                  </dd>
+                  <dd>{digitalPageCountLabel}</dd>
                 </div>
                 <div className="spec-item">
                   <dt>Page Size</dt>
@@ -413,9 +448,36 @@ export function StorefrontView({
                 </div>
                 <div className="spec-item">
                   <dt>File Size</dt>
-                  <dd>{asset ? formatBytes(asset.sizeBytes) : "Pending verification"}</dd>
+                  <dd>{digitalFileSizeLabel}</dd>
+                </div>
+                <div className="spec-item">
+                  <dt>Recommended Age</dt>
+                  <dd>{RECOMMENDED_AGE_RANGE}</dd>
                 </div>
               </dl>
+
+              <div className="edition-compare" aria-label="Digital Edition and Paperback Edition comparison">
+                <article className="edition-card">
+                  <h3>{DIGITAL_EDITION_LABEL}</h3>
+                  <p className="edition-price">{priceFormatted}</p>
+                  <ul>
+                    <li>Printable PDF download</li>
+                    <li>{DIGITAL_PDF_PAGE_COUNT_LABEL}</li>
+                    <li>Instant access after checkout</li>
+                    <li>Print at home for personal use</li>
+                  </ul>
+                </article>
+                <article className="edition-card edition-card-paperback">
+                  <h3>{PAPERBACK_EDITION_LABEL}</h3>
+                  <p className="edition-price">{PAPERBACK_PRICE_USD} on Amazon</p>
+                  <ul>
+                    <li>Physical print copy</li>
+                    <li>{PAPERBACK_PAGE_COUNT_LABEL}</li>
+                    <li>{PAPERBACK_FORMAT_LABEL}</li>
+                    <li>Sold separately on Amazon</li>
+                  </ul>
+                </article>
+              </div>
 
               <div className="benefits-grid-2x2">
                 <article className="benefit-card">
@@ -443,7 +505,10 @@ export function StorefrontView({
                   <div className="benefit-icon" aria-hidden="true">🔒</div>
                   <div>
                     <h3>Private Access &amp; Recovery</h3>
-                    <p>Lost your link? Restore access anytime from our recovery page using your checkout email.</p>
+                    <p>
+                      If a link expires or an email is lost, visit Download Recovery with your checkout email.
+                      Eligible completed purchases can receive a fresh secure access link, within the {settings.downloadExpiryDays}-day / {settings.maxDownloads}-download limits.
+                    </p>
                   </div>
                 </article>
               </div>
@@ -451,7 +516,7 @@ export function StorefrontView({
           </div>
         </section>
 
-        {/* SECTION 5: HOW IT WORKS */}
+        {/* SECTION 6: HOW IT WORKS */}
         <section className="section" id="how-it-works" aria-labelledby="how-heading">
           <div className="container">
             <div className="section-head">
@@ -485,7 +550,7 @@ export function StorefrontView({
           </div>
         </section>
 
-        {/* SECTION 6: FAQ */}
+        {/* SECTION 7: FAQ */}
         <section className="section" id="faq" aria-labelledby="faq-heading">
           <div className="container">
             <div className="section-head">
@@ -493,12 +558,19 @@ export function StorefrontView({
               <h2 id="faq-heading">Frequently Asked Questions</h2>
             </div>
 
-            <div className="faq-list">
-              {faqs.map((item) => (
-                <details key={item.q} className="faq-item">
-                  <summary>{item.q}</summary>
-                  <p>{item.a}</p>
-                </details>
+            <div className="faq-groups">
+              {faqGroups.map((group) => (
+                <div key={group.title} className="faq-group">
+                  <h3 className="faq-group-title">{group.title}</h3>
+                  <div className="faq-list">
+                    {group.items.map((item) => (
+                      <details key={item.q} className="faq-item">
+                        <summary>{item.q}</summary>
+                        <p>{item.a}</p>
+                      </details>
+                    ))}
+                  </div>
+                </div>
               ))}
             </div>
           </div>
@@ -550,17 +622,16 @@ export function StorefrontView({
           </section>
         )}
 
-        {/* SECTION 7: FINAL PURCHASE BANNER */}
+        {/* SECTION 8: FINAL PURCHASE BANNER */}
         <section className="section" aria-labelledby="final-cta-heading">
           <div className="container">
             <div className="cta-banner">
               <div>
                 <h2 id="final-cta-heading">{product.title}</h2>
                 <p>
-                  {priceFormatted} USD instant PDF download ({DIGITAL_PDF_PAGE_COUNT_LABEL}), or buy the
-                  paperback on Amazon ({PAPERBACK_PAGE_COUNT_LABEL}, {PAPERBACK_FORMAT_LABEL}).
-                  PDF checkout does not ship a physical product. Digital sales are generally
-                  final after successful download (
+                  Choose the {DIGITAL_EDITION_LABEL} for an instant printable PDF, or buy the
+                  {" "}{PAPERBACK_EDITION_LABEL} on Amazon. PDF checkout does not ship a physical product.
+                  Digital sales are generally final after successful download (
                   <Link href="/refunds" style={{ color: "var(--cyan)", textDecoration: "underline" }}>
                     Refund Policy
                   </Link>
@@ -570,8 +641,9 @@ export function StorefrontView({
               <div className="banner-actions">
                 <PurchaseButton
                   productId={product.id}
-                  label="Get the Digital Coloring Book"
+                  label={DIGITAL_CTA_LABEL}
                   priceFormatted={priceFormatted}
+                  exactLabel={digitalCta}
                   size="lg"
                   disabled={!canPurchase}
                 />

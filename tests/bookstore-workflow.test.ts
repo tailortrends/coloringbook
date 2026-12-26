@@ -107,7 +107,7 @@ describe("Complete 19-step synthetic digital bookstore workflow", () => {
           slug: "dino-explorers",
           subtitle: "Printable Digital Coloring Book",
           category: "Dinosaurs",
-          ageRange: "Ages 4-8",
+          ageRange: "Ages 4–6",
           shortDescription: "Friendly dinosaurs to color at home.",
           description: "A complete synthetic digital coloring and activity book for testing.",
           priceCents: 999,
@@ -121,7 +121,7 @@ describe("Complete 19-step synthetic digital bookstore workflow", () => {
     expect(draft.status).toBe("draft");
     expect(draft.priceCents).toBe(999);
     expect(draft.metadata.category).toBe("Dinosaurs");
-    expect(draft.metadata.ageRange).toBe("Ages 4-8");
+    expect(draft.metadata.ageRange).toBe("Ages 4–6");
 
     // 3. Cannot publish yet (missing cover + PDF)
     const prematurelyPublish = await updateProductPatch(

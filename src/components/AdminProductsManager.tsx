@@ -53,7 +53,7 @@ export function AdminProductsManager({
   const [slugTouched, setSlugTouched] = useState(false);
   const [newSubtitle, setNewSubtitle] = useState("Digital Printable Coloring & Activity Book");
   const [newCategory, setNewCategory] = useState("Coloring & Activity");
-  const [newAgeRange, setNewAgeRange] = useState("Ages 4–8");
+  const [newAgeRange, setNewAgeRange] = useState("Ages 4–6");
   const [newShortDesc, setNewShortDesc] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newPriceDollars, setNewPriceDollars] = useState("6.99");
@@ -744,7 +744,7 @@ export function AdminProductsManager({
                   name="ageRange"
                   value={editAgeRange}
                   onChange={(e) => setEditAgeRange(e.target.value)}
-                  placeholder="Ages 4–8"
+                  placeholder="Ages 4–6"
                 />
               </div>
             </div>

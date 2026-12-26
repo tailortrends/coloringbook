@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import type { PreviewImageItem } from "@/lib/types";
 import { PurchaseButton } from "@/components/PurchaseButton";
 import { AmazonPaperbackLink } from "@/components/AmazonPaperbackLink";
+import { DIGITAL_CTA_LABEL } from "@/lib/edition-specs";
 
 interface PreviewGalleryProps {
   items: PreviewImageItem[];
@@ -134,8 +135,9 @@ export function PreviewGallery({
                   <div className="hero-actions">
                     <PurchaseButton
                       productId={productId}
-                      label="Get Full PDF"
+                      label={DIGITAL_CTA_LABEL}
                       priceFormatted={priceFormatted}
+                      exactLabel={`${DIGITAL_CTA_LABEL} — ${priceFormatted}`}
                       size="sm"
                       disabled={purchaseDisabled}
                       showRefundNote={false}

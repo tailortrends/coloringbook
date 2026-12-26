@@ -1,13 +1,13 @@
 import Link from "next/link";
+import { BRAND_NAME, LEGAL_ENTITY, SUPPORT_EMAIL } from "@/lib/edition-specs";
 
 interface SiteFooterProps {
   supportEmail?: string;
 }
 
 export function SiteFooter({
-  supportEmail = "tailormadecoloringbook@gmail.com",
+  supportEmail = SUPPORT_EMAIL,
 }: SiteFooterProps) {
-  const year = new Date().getFullYear();
   return (
     <footer className="site-footer">
       <div className="container">
@@ -15,36 +15,43 @@ export function SiteFooter({
           <div className="footer-brand">
             <span className="brand">
               <span className="brand-mark" aria-hidden="true">✦</span>
-              <span className="brand-title">Tailormade Coloring Book</span>
+              <span className="brand-title">{BRAND_NAME}</span>
             </span>
             <p>
-              Independent coloring and activity books published by Tailor Trends LLC.
-              This storefront sells instant $6.99 printable PDF downloads with 40+ printable
-              pages (44 pages total). The Amazon paperback is a separate 84-page single-sided
-              print edition and is not shipped by this website.
+              Imaginative coloring and activity books for curious young explorers.
+              Independent books published by {LEGAL_ENTITY}.
             </p>
           </div>
 
-          <nav className="footer-links" aria-label="Footer navigation">
-            <Link href="/products/space-explorers">Space Explorers PDF</Link>
-            <a href="https://www.amazon.com/dp/B0HWPW788N" target="_blank" rel="noopener noreferrer">
-              Buy Paperback on Amazon
-            </a>
-            <Link href="/recover">Recover Download</Link>
-            <Link href="/support">Support</Link>
-            <Link href="/#faq">FAQ</Link>
-            <Link href="/privacy">Privacy Policy</Link>
-            <Link href="/terms">Terms of Sale</Link>
-            <Link href="/license">Download License</Link>
-            <Link href="/refunds">Refund Policy</Link>
-          </nav>
+          <div className="footer-columns">
+            <nav className="footer-col" aria-label="Explore">
+              <h2>Explore</h2>
+              <Link href="/products/space-explorers">Space Explorers</Link>
+              <Link href="/#look-inside">Look Inside</Link>
+              <Link href="/#meet-crew">Meet the Crew</Link>
+              <a href="https://www.amazon.com/dp/B0HWPW788N" target="_blank" rel="noopener noreferrer">
+                Buy Paperback on Amazon ↗
+              </a>
+            </nav>
+            <nav className="footer-col" aria-label="Customer Support">
+              <h2>Customer Support</h2>
+              <a href={`mailto:${supportEmail}`}>{supportEmail}</a>
+              <Link href="/recover">Recover a Download</Link>
+              <Link href="/support">Support</Link>
+              <Link href="/#faq">FAQ</Link>
+            </nav>
+            <nav className="footer-col" aria-label="Information">
+              <h2>Information</h2>
+              <Link href="/privacy">Privacy Policy</Link>
+              <Link href="/terms">Terms of Sale</Link>
+              <Link href="/license">Download License</Link>
+              <Link href="/refunds">Refund Policy</Link>
+            </nav>
+          </div>
         </div>
 
         <div className="footer-bottom">
-          <span>© {year} Tailor Trends LLC • TailorMade Coloring Book</span>
-          <span>
-            Support: <a href={`mailto:${supportEmail}`}>{supportEmail}</a>
-          </span>
+          <span>© 2026 {LEGAL_ENTITY}. All rights reserved.</span>
         </div>
       </div>
     </footer>
