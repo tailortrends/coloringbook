@@ -80,6 +80,8 @@ describe("Postgres readiness, placeholders & hardening unit tests", () => {
     const csp = globalGroup?.headers.find((h) => h.key === "Content-Security-Policy")?.value || "";
     expect(csp).toContain("https://blob.vercel-storage.com");
     expect(csp).toContain("https://*.blob.vercel-storage.com");
+    expect(csp).toContain("https://vercel.com");
+    expect(csp).toContain("https://*.r2.cloudflarestorage.com");
     expect(csp).toContain("https://api.stripe.com");
     expect(csp).toContain("object-src 'none'");
     expect(csp).not.toMatch(/connect-src[^;]*\shttps:(\s|;|$)/);

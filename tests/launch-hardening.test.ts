@@ -16,6 +16,7 @@ import {
   isNextBuildPhase,
 } from "@/lib/env";
 import { AMAZON_PAPERBACK_URL } from "@/lib/amazon";
+import nextConfig from "../next.config";
 import {
   DIGITAL_PDF_PAGE_COUNT_LABEL,
   PAPERBACK_PAGE_COUNT_LABEL,
@@ -367,6 +368,22 @@ describe("Stripe live/test credential isolation", () => {
     expect(email).toContain("40+ printable pages (44 pages total)");
     expect(email).not.toContain("80+");
     expect(email).not.toContain("84 pages");
+  });
+
+  it("allows Vercel Blob and R2/S3 upload origins in CSP connect-src without a broad https wildcard", async () => {
+    const groups = await nextConfig.headers!();
+    const globalGroup = groups.find((g) => g.source === "/(.*)");
+    const csp = globalGroup?.headers.find((h) => h.key === "Content-Security-Policy")?.value || "";
+    const connectSrc = csp.split(";").map((part) => part.trim()).find((part) => part.startsWith("connect-src ")) || "";
+
+    expect(connectSrc).toContain("https://vercel.com");
+    expect(connectSrc).toContain("https://blob.vercel-storage.com");
+    expect(connectSrc).toContain("https://*.blob.vercel-storage.com");
+    expect(connectSrc).toContain("https://*.r2.cloudflarestorage.com");
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("script-src 'self' 'unsafe-inline' 'unsafe-eval'");
+    expect(connectSrc).not.toMatch(/(^|\s)https:(\s|$)/);
+    expect(connectSrc).not.toContain("r2.dev");
   });
 
   it("does not start Stripe checkout for paperback Amazon purchases", async () => {

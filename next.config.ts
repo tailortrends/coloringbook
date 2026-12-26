@@ -7,6 +7,10 @@ function buildConnectSrc(): string {
     "https://checkout.stripe.com",
     "https://blob.vercel-storage.com",
     "https://*.blob.vercel-storage.com",
+    // @vercel/blob presigned PUT/GET client uploads call https://vercel.com/api/blob
+    "https://vercel.com",
+    // Cloudflare R2 S3 API hosts used by presigned browser PUT/GET uploads
+    "https://*.r2.cloudflarestorage.com",
   ];
 
   const s3Endpoint = (process.env.S3_ENDPOINT || "").trim();
