@@ -582,6 +582,14 @@ describe("Stripe live/test credential isolation", () => {
     expect((await validateDownloadToken(original.rawToken)).ok).toBe(false);
     expect((await validateDownloadToken(recovered.rawToken)).ok).toBe(true);
 
+    getDb().prepare("UPDATE download_entitlements SET expires_at = ? WHERE id = ?").run(
+      new Date(Date.now() - 60_000).toISOString(),
+      recovered.entitlement.id
+    );
+    const expired = await validateDownloadToken(recovered.rawToken);
+    expect(expired.ok).toBe(false);
+    if (!expired.ok) expect(expired.reason).toBe("expired");
+
     for (let i = 0; i < settings.maxDownloads; i += 1) {
       await recordDownloadEvent({
         entitlementId: recovered.entitlement.id,
