@@ -471,5 +471,11 @@ describe("Stripe live/test credential isolation", () => {
     const recover = fs.readFileSync(path.resolve(process.cwd(), "src/app/recover/page.tsx"), "utf8");
     expect(recover).toContain("Eligible completed purchases can receive a fresh secure access link");
     expect(recover).toContain("30 days and 10 downloads");
+
+    const css = fs.readFileSync(path.resolve(process.cwd(), "src/app/globals.css"), "utf8");
+    expect(css).toContain(".nav-cta-group .amazon-label-full");
+    expect(css).toContain(".nav-inner .brand-title");
+    expect(css).not.toMatch(/^\s*\.amazon-label-full \{ display: none; \}/m);
+    expect(css).not.toMatch(/^\s*\.brand-title \{ display: none; \}/m);
   });
 });
