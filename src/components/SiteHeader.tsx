@@ -52,7 +52,7 @@ export function SiteHeader({
             <Link
               href={ctaHref}
               className="btn-gold btn-sm"
-              aria-label={`Digital Edition — ${formatUsd(priceCents)}`}
+              aria-label={`Get PDF — Digital Edition — ${formatUsd(priceCents)}`}
             >
               <span className="header-cta-desktop" aria-hidden="true">Digital Edition — {formatUsd(priceCents)}</span>
               <span className="header-cta-mobile" aria-hidden="true">Get PDF</span>

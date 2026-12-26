@@ -464,6 +464,7 @@ describe("Stripe live/test credential isolation", () => {
     const header = fs.readFileSync(path.resolve(process.cwd(), "src/components/SiteHeader.tsx"), "utf8");
     expect(header).toContain("Digital Edition —");
     expect(header).toContain("Get PDF");
+    expect(header).toContain("Get PDF — Digital Edition —");
     expect(header).toContain("BRAND_NAME");
     expect(header).toContain("testPdfAttached");
     expect(header).toContain("compactOnMobile");
