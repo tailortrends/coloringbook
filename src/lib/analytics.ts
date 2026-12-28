@@ -1,4 +1,4 @@
-export const DEFAULT_GA_MEASUREMENT_ID = "G-16N73S83R9";
+export const DEFAULT_GA_MEASUREMENT_ID = "G-V8TF7F33F4";
 
 export const ANALYTICS_EVENT_TYPES = [
   "page_view",
@@ -8,7 +8,8 @@ export const ANALYTICS_EVENT_TYPES = [
 
 export type AnalyticsEventType = (typeof ANALYTICS_EVENT_TYPES)[number];
 
-export const GA_ADMIN_URL = "https://analytics.google.com/analytics/web/";
+export const GA_ADMIN_URL =
+  "https://analytics.google.com/analytics/web/#/a421955168p571650621/reports/intelligenthome";
 
 const SOCIAL_HOST_MAP: Array<{ label: string; hosts: string[] }> = [
   { label: "Facebook", hosts: ["facebook.com", "fb.com", "fb.me", "l.facebook.com", "lm.facebook.com", "m.facebook.com"] },
