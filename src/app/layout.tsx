@@ -3,6 +3,7 @@ import { Suspense } from "react";
 import "./globals.css";
 import { SiteAnalytics } from "@/components/SiteAnalytics";
 import { getBuildSafePublicAppUrl, isBuildSafeStagingOrPreview } from "@/lib/env";
+import { resolveProductImageUrl } from "@/lib/product-images";
 
 const baseUrl = getBuildSafePublicAppUrl();
 
@@ -25,9 +26,9 @@ export const metadata: Metadata = {
       "Download the printable space coloring book PDF for $6.99 USD. Ages 4–6. 40+ printable pages (44 pages total). Print the pages you want at home.",
     images: [
       {
-        url: "/images/space-explorers/02_cover_upgraded.jpg",
-        width: 1752,
-        height: 2336,
+        url: resolveProductImageUrl("/images/space-explorers/02_cover_upgraded.jpg"),
+        width: 800,
+        height: 1067,
         alt: "Space Explorers: The Great Cosmic Adventure front cover",
       },
     ],
@@ -37,7 +38,7 @@ export const metadata: Metadata = {
     title: "Space Explorers — Printable Digital Coloring Book ($6.99)",
     description:
       "Digital PDF coloring and activity book by TailorMade Coloring Book. Ages 4–6. 40+ printable pages (44 pages total). Instant download after payment.",
-    images: ["/images/space-explorers/02_cover_upgraded.jpg"],
+    images: [resolveProductImageUrl("/images/space-explorers/02_cover_upgraded.jpg")],
   },
 };
 

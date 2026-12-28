@@ -18,6 +18,7 @@ flowchart LR
 
 ## Components
 - **Frontend:** Next.js 15 App Router, React 19, TypeScript, CSS custom properties (`src/app/globals.css`), Google Fonts (`Fredoka`, `Plus Jakarta Sans`).
+- **Public product images:** Storefront artwork lives in `public/images/space-explorers/`. Set `NEXT_PUBLIC_IMAGE_BASE_URL` to serve those files from a public Cloudflare R2 bucket or `https://images.tailormadecoloringbook.com` instead of Netlify. See `docs/public-product-images.md`.
 - **Central Product Source of Truth:** `products` table in DB serves `/`, `/products/space-explorers`, `/api/products/[slug]`, `/api/checkout/session`, and `/admin`.
 - **Database:** Node 22 built-in `node:sqlite` (`src/lib/db/schema.ts`, `src/lib/db/repository.ts`) using parameterized queries. Tables: `products`, `digital_assets`, `orders`, `download_entitlements`, `download_events`, `webhook_events`, `email_deliveries`, `store_settings`, `admin_sessions`.
 - **Payments:** Official `stripe` SDK with hosted Stripe Checkout and raw-body HMAC webhook signature verification. Strict live-key guard rejects `sk_live_` unless `APP_ENV=production` AND `ALLOW_LIVE_STRIPE=true`.

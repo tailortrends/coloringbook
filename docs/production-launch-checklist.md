@@ -17,6 +17,7 @@
 
 ## 3. Domain & Email Authentication
 - [ ] Confirm canonical domain: `https://www.tailormadecoloringbook.com`.
+- [ ] Optional: upload `public/images/space-explorers/*` to the public image bucket and set `NEXT_PUBLIC_IMAGE_BASE_URL` so homepage visits do not consume Netlify bandwidth. See `docs/public-product-images.md`.
 - [ ] Configure permanent `301` redirect from `tailormadecoloringbook.app` → `tailormadecoloringbook.com` (after owner approval).
 - [ ] Verify sending domain in Resend and add required **SPF**, **DKIM**, and **DMARC** DNS records on `tailormadecoloringbook.com`.
 - [ ] Test live email delivery to Gmail, Outlook, and Apple Mail.
