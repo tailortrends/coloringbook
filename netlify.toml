@@ -8,3 +8,10 @@
   # public R2 bucket name, which Netlify currently reports as S3_ACCESS_KEY_ID.
   # Keep scanning enabled for application source and published build output.
   SECRETS_SCAN_OMIT_PATHS = "apphosting.yaml,docs/**,tests/**"
+
+# Storefront artwork is versioned with ?v= on image URLs so replacements can
+# keep the same filenames while browsers and CDNs cache the previous bytes.
+[[headers]]
+  for = "/images/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

@@ -18,6 +18,7 @@ import {
 } from "@/lib/edition-specs";
 import { formatBytes, formatDimensionsInches, formatUsd } from "@/lib/money";
 import { INITIAL_PRODUCT_ID } from "@/lib/db/schema";
+import { resolveProductImageUrl } from "@/lib/product-images";
 import type { PreviewImageItem, ProductRecord, PublicAssetSummary, StoreSettingsRecord } from "@/lib/types";
 
 interface CharacterMeta {
@@ -52,12 +53,14 @@ export function StorefrontView({
   const characters: CharacterMeta[] = isFlagship
     ? FLAGSHIP_CHARACTERS
     : ((product.metadata?.characters as CharacterMeta[] | undefined) || []);
-  const previewItems: PreviewImageItem[] = isFlagship
+  const previewItems: PreviewImageItem[] = (isFlagship
     ? product.previewImages.map((item) => {
         const override = FLAGSHIP_PREVIEW_OVERRIDES[item.src];
         return override ? { ...item, ...override } : item;
       })
-    : product.previewImages;
+    : product.previewImages
+  ).map((item) => ({ ...item, src: resolveProductImageUrl(item.src) }));
+  const coverImageUrl = resolveProductImageUrl(product.coverImage);
   const dimensionsFormatted = asset
     ? formatDimensionsInches(asset.pageWidthPt, asset.pageHeightPt)
     : null;
@@ -159,7 +162,7 @@ export function StorefrontView({
     "@type": "Product",
     name: product.title,
     description: `${flagshipDescription} Digital PDF: ${digitalPageCountLabel}. ${RECOMMENDED_AGE_RANGE}.`,
-    image: product.coverImage,
+    image: coverImageUrl || product.coverImage,
     brand: {
       "@type": "Brand",
       name: settings.businessName,
@@ -242,25 +245,25 @@ export function StorefrontView({
                   <>
                     <img
                       className="hero-cutout cutout-zippy"
-                      src="/images/space-explorers/zippy_cutout.png"
+                      src={resolveProductImageUrl("/images/space-explorers/zippy_cutout.png")}
                       alt=""
                       aria-hidden="true"
                     />
                     <img
                       className="hero-cutout cutout-beep"
-                      src="/images/space-explorers/beep_cutout.png"
+                      src={resolveProductImageUrl("/images/space-explorers/beep_cutout.png")}
                       alt=""
                       aria-hidden="true"
                     />
                   </>
                 )}
                 <div className="book-3d">
-                  {product.coverImage ? (
+                  {coverImageUrl ? (
                     <img
-                      src={product.coverImage}
+                      src={coverImageUrl}
                       alt={`${product.title} cover artwork`}
-                      width={1752}
-                      height={2336}
+                      width={800}
+                      height={1067}
                     />
                   ) : (
                     <div
@@ -338,7 +341,7 @@ export function StorefrontView({
                     <article key={member.name} className={`crew-card ${accentClass}`}>
                       <div className="crew-avatar">
                         <img
-                          src={member.image}
+                          src={resolveProductImageUrl(member.image)}
                           alt={`${member.name}, ${member.role}`}
                           loading="lazy"
                         />
@@ -420,7 +423,7 @@ export function StorefrontView({
             <div>
               <div className="lifestyle-frame">
                 <img
-                  src="/images/space-explorers/03_lifestyle_desk_crayons.jpg"
+                  src={resolveProductImageUrl("/images/space-explorers/03_lifestyle_desk_crayons.jpg")}
                   alt="Illustrative mockup of printed Space Explorers coloring pages with crayons on a desk"
                   loading="lazy"
                 />
@@ -565,7 +568,7 @@ export function StorefrontView({
                   >
                     {item.coverImage ? (
                       <img
-                        src={item.coverImage}
+                        src={resolveProductImageUrl(item.coverImage)}
                         alt={`${item.title} cover`}
                         style={{ width: "100%", aspectRatio: "3 / 4", objectFit: "cover", borderRadius: "10px" }}
                       />

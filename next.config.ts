@@ -32,6 +32,34 @@ function buildConnectSrc(): string {
   return `connect-src ${sources.join(" ")}`;
 }
 
+function buildImgSrc(): string {
+  const sources = [
+    "'self'",
+    "data:",
+    "blob:",
+    "https://www.googletagmanager.com",
+    "https://www.google-analytics.com",
+    "https://*.google-analytics.com",
+    "https://*.analytics.google.com",
+    "https://*.r2.dev",
+    "https://images.tailormadecoloringbook.com",
+  ];
+
+  const imageBase = (process.env.NEXT_PUBLIC_IMAGE_BASE_URL || "").trim();
+  if (imageBase) {
+    try {
+      const origin = new URL(imageBase).origin;
+      if (origin.startsWith("https://") && !sources.includes(origin)) {
+        sources.push(origin);
+      }
+    } catch {
+      // Ignore malformed public image base; runtime falls back to local paths
+    }
+  }
+
+  return `img-src ${sources.join(" ")}`;
+}
+
 const isProductionEnv = process.env.APP_ENV === "production";
 
 const nextConfig: NextConfig = {
@@ -63,7 +91,7 @@ const nextConfig: NextConfig = {
           "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com",
           "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
           "font-src 'self' https://fonts.gstatic.com",
-          "img-src 'self' data: blob: https://www.googletagmanager.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com",
+          buildImgSrc(),
           "object-src 'none'",
           buildConnectSrc(),
           "frame-ancestors 'none'",
@@ -77,6 +105,15 @@ const nextConfig: NextConfig = {
       {
         source: "/(.*)",
         headers: commonHeaders,
+      },
+      {
+        source: "/images/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
       },
       {
         source: "/(admin|checkout|download)(.*)",
