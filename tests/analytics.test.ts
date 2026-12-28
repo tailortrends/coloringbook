@@ -49,7 +49,7 @@ afterEach(() => {
 describe("GA4 measurement ID and referral classification", () => {
   it("falls back to the production GA4 measurement ID", () => {
     expect(getGaMeasurementId()).toBe(DEFAULT_GA_MEASUREMENT_ID);
-    expect(DEFAULT_GA_MEASUREMENT_ID).toBe("G-16N73S83R9");
+    expect(DEFAULT_GA_MEASUREMENT_ID).toBe("G-V8TF7F33F4");
   });
 
   it("classifies social referrers and UTM sources used by the campaign", () => {

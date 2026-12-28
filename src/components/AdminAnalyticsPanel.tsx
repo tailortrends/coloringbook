@@ -86,11 +86,14 @@ export function AdminAnalyticsPanel() {
           </button>
           <a
             className="btn-gold btn-sm"
-            href={data?.gaAdminUrl || "https://analytics.google.com/analytics/web/"}
+            href={
+              data?.gaAdminUrl ||
+              "https://analytics.google.com/analytics/web/#/a421955168p571650621/reports/intelligenthome"
+            }
             target="_blank"
             rel="noopener noreferrer"
           >
-            Open Google Analytics ({data?.gaMeasurementId || "G-16N73S83R9"})
+            Open Google Analytics ({data?.gaMeasurementId || "G-V8TF7F33F4"})
           </a>
         </div>
       </div>

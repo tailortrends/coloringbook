@@ -79,7 +79,7 @@ export default function PrivacyPage() {
         </li>
         <li>
           <strong>Google Analytics 4</strong> measures aggregate traffic, referral sources, and
-          storefront interactions for measurement ID <code>G-16N73S83R9</code>.
+          storefront interactions for measurement ID <code>G-V8TF7F33F4</code>.
         </li>
       </ul>
 
