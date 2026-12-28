@@ -1124,7 +1124,9 @@ button, input, textarea, select { font: inherit; }
   }
   .admin-main-panel {
     overflow-x: hidden;
+    min-width: 0;
   }
+  .kpi-card { min-width: 0; }
 }
 .kpi-card {
   padding: 1.05rem;
@@ -1152,7 +1154,13 @@ button, input, textarea, select { font: inherit; }
   border: 1px solid var(--border-subtle);
   font-size: 0.84rem;
 }
-.admin-main-panel { display: grid; gap: 1.35rem; min-width: 0; }
+.admin-main-panel { display: grid; gap: 1.35rem; min-width: 0; max-width: 100%; }
+.admin-analytics .kpi-card,
+.admin-analytics .admin-detail-card,
+.admin-analytics .table-wrap { min-width: 0; max-width: 100%; }
+.admin-analytics .data-table td { white-space: normal; word-break: break-word; }
+.admin-analytics-actions .btn-gold,
+.admin-analytics-actions .btn-glass { max-width: 100%; white-space: normal; text-align: center; }
 .admin-panel-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.75rem; }
 .admin-h1 { font-family: var(--font-display); color: var(--gold); font-size: clamp(1.4rem, 2.5vw, 1.75rem); }
 .admin-h2 { font-family: var(--font-display); color: var(--cyan); font-size: 1.15rem; margin: 0 0 0.55rem; }
@@ -1190,6 +1198,9 @@ button, input, textarea, select { font: inherit; }
   font-size: 0.86rem;
 }
 .admin-two-col { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.admin-analytics { display: grid; gap: 1rem; }
+.admin-analytics-actions { display: flex; gap: 0.55rem; flex-wrap: wrap; }
+.admin-mini-list li { display: flex; justify-content: space-between; gap: 0.75rem; }
 .admin-sub-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .admin-detail-card {
   padding: 1.1rem;
@@ -1255,7 +1266,8 @@ button, input, textarea, select { font: inherit; }
   .cutout-beep { width: 118px; left: calc(100% - 18px); }
 }
 @media (max-width: 960px) {
-  .hero-grid, .benefits-layout, .admin-shell { grid-template-columns: 1fr; }
+  .hero-grid, .benefits-layout { grid-template-columns: 1fr; }
+  .admin-shell { grid-template-columns: minmax(0, 1fr); }
   .hero-copy, .benefits-copy, .hero-visual { min-width: 0; }
   .hero-copy { text-align: center; }
   .hero-sub, .hero-checks, .digital-disclosure, .hero-meta-line, .paperback-note, .checkout-error { margin-left: auto; margin-right: auto; text-align: left; max-width: 520px; }

@@ -41,6 +41,11 @@ export default function PrivacyPage() {
           Admin authentication data for the store operator, including a signed HttpOnly session cookie.
           Customer accounts are not required.
         </li>
+        <li>
+          Anonymous storefront analytics, including page path, referring site host, campaign UTM
+          parameters, and hashed visitor/session identifiers. These records do not include names,
+          email addresses, or raw IP addresses.
+        </li>
       </ul>
 
       <h2>How we use information</h2>
@@ -49,6 +54,7 @@ export default function PrivacyPage() {
         <li>To send purchase confirmations, download-recovery messages, and owner order notifications.</li>
         <li>To prevent abuse of download links and investigate support requests.</li>
         <li>To operate, secure, and troubleshoot the storefront.</li>
+        <li>To measure storefront traffic, campaign referrals, and primary purchase-button clicks.</li>
       </ul>
 
       <h2>Service providers</h2>
@@ -69,9 +75,11 @@ export default function PrivacyPage() {
           <strong>PostgreSQL / Neon</strong> stores order, entitlement, and operational records.
         </li>
         <li>
-          <strong>Firebase App Hosting</strong> is the intended production host for this Next.js
-          application. Firebase Analytics / Google Analytics is not enabled unless the operator later
-          turns analytics on.
+          <strong>Netlify</strong> hosts this Next.js storefront.
+        </li>
+        <li>
+          <strong>Google Analytics 4</strong> measures aggregate traffic, referral sources, and
+          storefront interactions for measurement ID <code>G-16N73S83R9</code>.
         </li>
       </ul>
 
@@ -86,7 +94,9 @@ export default function PrivacyPage() {
       <p>
         The public storefront does not require a customer login cookie. The admin area uses a signed
         session cookie. Stripe Checkout may set cookies on Stripe’s hosted payment pages under Stripe’s
-        policies.
+        policies. Google Analytics may set analytics cookies to distinguish visits. The storefront also
+        stores anonymous visitor and session identifiers in the browser so campaign visits can be counted
+        without collecting names or email addresses.
       </p>
 
       <h2>Retention</h2>

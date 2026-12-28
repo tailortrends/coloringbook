@@ -399,7 +399,10 @@ describe("Stripe live/test credential isolation", () => {
     expect(connectSrc).toContain("https://*.blob.vercel-storage.com");
     expect(connectSrc).toContain("https://*.r2.cloudflarestorage.com");
     expect(csp).toContain("default-src 'self'");
-    expect(csp).toContain("script-src 'self' 'unsafe-inline' 'unsafe-eval'");
+    expect(csp).toContain("script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com");
+    expect(csp).toContain("https://www.google-analytics.com");
+    expect(csp).toContain("https://*.google-analytics.com");
+    expect(csp).toContain("https://*.analytics.google.com");
     expect(connectSrc).not.toMatch(/(^|\s)https:(\s|$)/);
     expect(connectSrc).not.toContain("r2.dev");
   });

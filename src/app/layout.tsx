@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import "./globals.css";
+import { SiteAnalytics } from "@/components/SiteAnalytics";
 import { getBuildSafePublicAppUrl, isBuildSafeStagingOrPreview } from "@/lib/env";
 
 const baseUrl = getBuildSafePublicAppUrl();
@@ -59,6 +61,9 @@ export default function RootLayout({
           Skip to main content
         </a>
         <div className="cosmic-bg" aria-hidden="true" />
+        <Suspense fallback={null}>
+          <SiteAnalytics />
+        </Suspense>
         {children}
       </body>
     </html>
