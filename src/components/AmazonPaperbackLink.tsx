@@ -1,5 +1,8 @@
+"use client";
+
 import { AMAZON_PAPERBACK_URL } from "@/lib/amazon";
 import { PAPERBACK_CTA_LABEL } from "@/lib/edition-specs";
+import { trackStorefrontCta } from "@/lib/analytics-client";
 
 interface AmazonPaperbackLinkProps {
   size?: "sm" | "md" | "lg";
@@ -20,6 +23,7 @@ export function AmazonPaperbackLink({
       target="_blank"
       rel="noopener noreferrer"
       aria-label="Buy Paperback on Amazon"
+      onClick={() => trackStorefrontCta("amazon_paperback_click")}
     >
       {compactOnMobile ? (
         <>

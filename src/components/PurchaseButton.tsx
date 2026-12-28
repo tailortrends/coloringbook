@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { trackStorefrontCta } from "@/lib/analytics-client";
 
 interface PurchaseButtonProps {
   productId: string;
@@ -26,6 +27,7 @@ export function PurchaseButton({
   const [error, setError] = useState<string | null>(null);
 
   async function handleCheckout() {
+    trackStorefrontCta("digital_checkout_click");
     setError(null);
     setLoading(true);
     try {

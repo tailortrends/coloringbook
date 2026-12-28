@@ -8,6 +8,7 @@ import {
   type EmailOperationsData,
 } from "@/components/AdminEmailsOperations";
 import { AdminProductsManager } from "@/components/AdminProductsManager";
+import { AdminAnalyticsPanel } from "@/components/AdminAnalyticsPanel";
 import type {
   ActivityItem,
   CustomerSummary,
@@ -85,6 +86,7 @@ type AdminTab =
   | "products"
   | "emails"
   | "health"
+  | "analytics"
   | "settings";
 
 const HEALTH_CATEGORY_LABELS: Record<HealthCheckItem["category"], string> = {
@@ -758,6 +760,7 @@ export function AdminDashboardClient() {
 
   const navItems: Array<[AdminTab, string]> = [
     ["overview", "Overview"],
+    ["analytics", "Analytics"],
     ["orders", "Orders"],
     ["customers", "Customers"],
     ["downloads", "Downloads"],
@@ -878,6 +881,8 @@ export function AdminDashboardClient() {
             </aside>
 
             <section className="card-surface admin-main-panel">
+              {tab === "analytics" && <AdminAnalyticsPanel />}
+
               {tab === "overview" && metrics && (
                 <>
                   <div className="admin-panel-head">
@@ -932,6 +937,8 @@ export function AdminDashboardClient() {
                   <p className="admin-note">
                     Gross sales are not net profit. Stripe processing fees are not deducted here.
                   </p>
+
+                  <AdminAnalyticsPanel />
 
                   <div>
                     <h2 className="admin-h2">Recent Orders</h2>

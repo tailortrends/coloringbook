@@ -83,6 +83,8 @@ describe("Postgres readiness, placeholders & hardening unit tests", () => {
     expect(csp).toContain("https://vercel.com");
     expect(csp).toContain("https://*.r2.cloudflarestorage.com");
     expect(csp).toContain("https://api.stripe.com");
+    expect(csp).toContain("https://www.googletagmanager.com");
+    expect(csp).toContain("https://*.analytics.google.com");
     expect(csp).toContain("object-src 'none'");
     expect(csp).not.toMatch(/connect-src[^;]*\shttps:(\s|;|$)/);
   });

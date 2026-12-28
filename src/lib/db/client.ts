@@ -129,10 +129,11 @@ export function verifyAppliedMigrationChecksums(
 
 async function runPostgresMigrations(pool: Pool, forceCheck = false): Promise<void> {
   const migrations = loadMigrationFiles();
-  const env = getEnv();
-  const allowRuntimeDdl =
-    forceCheck ||
-    (env.APP_ENV !== "production" && process.env.SKIP_RUNTIME_MIGRATIONS !== "true");
+  // Apply pending forward-only migrations on first connection, including production,
+  // so additive releases such as analytics tables do not take the storefront offline
+  // while waiting for a manual `npm run db:migrate`. Set SKIP_RUNTIME_MIGRATIONS=true
+  // to restore fail-closed pending-migration checks.
+  const allowRuntimeDdl = forceCheck || process.env.SKIP_RUNTIME_MIGRATIONS !== "true";
 
   // Fast-path check verifies both presence AND checksums without acquiring DDL advisory locks
   if (!forceCheck) {

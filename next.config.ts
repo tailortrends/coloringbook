@@ -11,6 +11,10 @@ function buildConnectSrc(): string {
     "https://vercel.com",
     // Cloudflare R2 S3 API hosts used by presigned browser PUT/GET uploads
     "https://*.r2.cloudflarestorage.com",
+    "https://www.googletagmanager.com",
+    "https://www.google-analytics.com",
+    "https://*.google-analytics.com",
+    "https://*.analytics.google.com",
   ];
 
   const s3Endpoint = (process.env.S3_ENDPOINT || "").trim();
@@ -56,10 +60,10 @@ const nextConfig: NextConfig = {
         key: "Content-Security-Policy",
         value: [
           "default-src 'self'",
-          "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+          "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com",
           "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
           "font-src 'self' https://fonts.gstatic.com",
-          "img-src 'self' data: blob:",
+          "img-src 'self' data: blob: https://www.googletagmanager.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com",
           "object-src 'none'",
           buildConnectSrc(),
           "frame-ancestors 'none'",
