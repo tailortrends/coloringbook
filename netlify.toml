@@ -1,0 +1,10 @@
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+# Next.js is auto-detected; the Next.js Runtime supplies the build defaults.
+
+[build.environment]
+  # Secret scanning compares marked env values against repo and build files.
+  # These non-deployed docs, tests, and unused Firebase config files contain the
+  # public R2 bucket name, which Netlify currently reports as S3_ACCESS_KEY_ID.
+  # Keep scanning enabled for application source and published build output.
+  SECRETS_SCAN_OMIT_PATHS = "apphosting.yaml,docs/**,tests/**"

@@ -13,5 +13,6 @@ coverage/
 next-env.d.ts
 tsconfig.tsbuildinfo
 .vercel
+.netlify
 .env*
 .neon

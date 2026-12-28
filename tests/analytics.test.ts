@@ -172,4 +172,13 @@ describe("GA4 CSP and tag wiring", () => {
     expect(siteAnalytics).not.toContain("firebase/analytics");
     expect(layout).not.toContain("firebase/app");
   });
+
+  it("keeps Netlify secret scanning enabled while omitting non-deployed false-positive paths", () => {
+    const toml = fs.readFileSync(path.resolve(process.cwd(), "netlify.toml"), "utf8");
+    expect(toml).toContain("SECRETS_SCAN_OMIT_PATHS");
+    expect(toml).toContain("apphosting.yaml");
+    expect(toml).toContain("docs/**");
+    expect(toml).toContain("tests/**");
+    expect(toml).not.toContain("SECRETS_SCAN_ENABLED");
+  });
 });
