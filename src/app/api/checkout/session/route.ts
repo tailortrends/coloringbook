@@ -139,6 +139,11 @@ export async function POST(request: Request) {
           quantity: 1,
         };
 
+    // Keep Adaptive Pricing on for default USD sessions so unlisted countries
+    // (Canada, Australia, etc.) still see their local presentment currency.
+    // Disable it only when we already priced the session in a local currency.
+    const adaptivePricingEnabled = localPrice.currency === "usd";
+
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
       line_items: [lineItem],
@@ -146,7 +151,7 @@ export async function POST(request: Request) {
       cancel_url: `${env.PUBLIC_APP_URL}/checkout/cancel`,
       customer_creation: "always",
       client_reference_id: order.id,
-      adaptive_pricing: { enabled: false },
+      adaptive_pricing: { enabled: adaptivePricingEnabled },
       metadata: {
         orderId: order.id,
         orderNumber: order.orderNumber,

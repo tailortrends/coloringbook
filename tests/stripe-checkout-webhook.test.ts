@@ -165,7 +165,7 @@ describe("Checkout session route pricing, metadata, and safety gates", () => {
     );
     expect(params.cancel_url).toBe("http://localhost:3000/checkout/cancel");
     expect(params.line_items).toEqual([{ price: "price_test_flagship_699", quantity: 1 }]);
-    expect(params.adaptive_pricing).toEqual({ enabled: false });
+    expect(params.adaptive_pricing).toEqual({ enabled: true });
     const metadata = params.metadata as Record<string, string>;
     expect(params.client_reference_id).toBe(metadata.orderId);
     expect(metadata.productId).toBe(INITIAL_PRODUCT_ID);
@@ -218,6 +218,43 @@ describe("Checkout session route pricing, metadata, and safety gates", () => {
     expect(order?.buyerCountry).toBe("JP");
   });
 
+  it("keeps Adaptive Pricing enabled for default USD checkout from an unlisted country", async () => {
+    await seedReadyAsset(INITIAL_PRODUCT_ID, "space-flagship-ca");
+    mockSessionCreate.mockResolvedValue({
+      id: "cs_test_flagship_ca",
+      url: "https://checkout.stripe.com/c/pay/cs_test_flagship_ca",
+    });
+    vi.spyOn(stripeClientMod, "getStripeClient").mockReturnValue({
+      checkout: { sessions: { create: mockSessionCreate } },
+    } as unknown as Stripe);
+
+    const geo = Buffer.from(JSON.stringify({ country: { code: "CA" } }), "utf8").toString("base64");
+    const res = await checkoutPost(
+      new Request("http://localhost:3000/api/checkout/session", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-nf-geo": geo,
+        },
+        body: JSON.stringify({ productId: INITIAL_PRODUCT_ID }),
+      })
+    );
+
+    expect(res.status).toBe(200);
+    const params = mockSessionCreate.mock.calls[0][0] as {
+      adaptive_pricing: { enabled: boolean };
+      line_items: Array<{ price?: string; price_data?: { unit_amount: number; currency: string } }>;
+      metadata: { orderId: string; buyerCountry: string };
+    };
+    expect(params.adaptive_pricing).toEqual({ enabled: true });
+    expect(params.line_items[0].price).toBe("price_test_flagship_699");
+    expect(params.metadata.buyerCountry).toBe("CA");
+    const order = await getOrderById(params.metadata.orderId);
+    expect(order?.currency).toBe("usd");
+    expect(order?.amountSubtotal).toBe(699);
+    expect(order?.buyerCountry).toBe("CA");
+  });
+
   it("uses authoritative server-side price_data for secondary or repriced books", async () => {
     const secondary = await createProduct({
       slug: "jungle-pals",
@@ -254,6 +291,9 @@ describe("Checkout session route pricing, metadata, and safety gates", () => {
     expect(params.line_items[0].price).toBeUndefined();
     expect(params.line_items[0].price_data?.unit_amount).toBe(899);
     expect(params.line_items[0].price_data?.currency).toBe("usd");
+    expect((mockSessionCreate.mock.calls[0][0] as { adaptive_pricing: { enabled: boolean } }).adaptive_pricing).toEqual({
+      enabled: true,
+    });
     expect(params.client_reference_id).toBe(params.metadata.orderId);
   });
 

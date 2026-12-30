@@ -102,6 +102,9 @@ export async function reconcileCheckoutSessionObject(
     };
   }
 
+  // Adaptive Pricing keeps the Checkout Session in the integration currency.
+  // The customer's presentment currency lives on presentment_details and must
+  // not be used for reconciliation.
   const paidCurrency = (session.currency || "").toLowerCase();
   const paidAmountTotal = session.amount_total ?? 0;
   const paidTax = session.total_details?.amount_tax ?? 0;

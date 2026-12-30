@@ -363,6 +363,45 @@ describe("Stripe reconciliation, webhook idempotency & state machine", () => {
     expect((await getOrderById(italyOrder.id))?.paymentStatus).toBe("pending");
   });
 
+  it("fulfills an Adaptive Pricing USD session using session currency and amount, not presentment_details", async () => {
+    await seedAsset();
+    const order = await createPendingOrder({
+      productId: INITIAL_PRODUCT_ID,
+      amountSubtotal: 699,
+      currency: "usd",
+      buyerCountry: "CA",
+      stripeCheckoutSessionId: "cs_test_adaptive_cad_001",
+      environment: "test",
+    });
+
+    const adaptivePaid = await reconcileCheckoutSessionObject(
+      {
+        id: "cs_test_adaptive_cad_001",
+        livemode: false,
+        status: "complete",
+        payment_status: "paid",
+        payment_intent: "pi_test_adaptive_cad_001",
+        currency: "usd",
+        amount_subtotal: 699,
+        amount_total: 699,
+        total_details: { amount_tax: 0 },
+        presentment_details: {
+          presentment_amount: 980,
+          presentment_currency: "cad",
+        },
+        customer_details: { email: "ca@example.com" },
+        metadata: { orderId: order.id },
+      } as unknown as Stripe.Checkout.Session,
+      "status_reconcile"
+    );
+
+    expect(adaptivePaid.outcome).toBe("paid");
+    expect((await getOrderById(order.id))?.paymentStatus).toBe("paid");
+    expect((await getOrderById(order.id))?.fulfillmentStatus).toBe("fulfilled");
+    expect((await getOrderById(order.id))?.currency).toBe("usd");
+    expect((await getOrderById(order.id))?.amountTotal).toBe(699);
+  });
+
   it("handles expired sessions cleanly and never grants access", async () => {
     await seedAsset();
     const order = await createPendingOrder({
