@@ -12,6 +12,9 @@ interface PreviewGalleryProps {
   productId: string;
   priceFormatted: string;
   purchaseDisabled?: boolean;
+  currency?: string;
+  country?: string;
+  unitAmount?: number;
 }
 
 export function PreviewGallery({
@@ -19,6 +22,9 @@ export function PreviewGallery({
   productId,
   priceFormatted,
   purchaseDisabled = false,
+  currency,
+  country,
+  unitAmount,
 }: PreviewGalleryProps) {
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -141,6 +147,9 @@ export function PreviewGallery({
                       size="sm"
                       disabled={purchaseDisabled}
                       showRefundNote={false}
+                      currency={currency}
+                      country={country}
+                      unitAmount={unitAmount}
                     />
                     <AmazonPaperbackLink size="sm" />
                   </div>

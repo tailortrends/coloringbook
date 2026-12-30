@@ -13,7 +13,7 @@ import {
 } from "@/lib/db/repository";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { reconcilePendingOrderFromStripe } from "@/lib/stripe/reconcile";
-import { formatUsd } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -95,7 +95,7 @@ export async function GET(request: Request) {
         status: "pending",
         orderNumber: order.orderNumber,
         productTitle,
-        amountFormatted: formatUsd(order.amountTotal),
+        amountFormatted: formatMoney(order.amountTotal, order.currency),
         environment: order.environment,
         emailProvider: env.EMAIL_PROVIDER,
         supportEmail: settings.supportEmail,
@@ -184,7 +184,7 @@ export async function GET(request: Request) {
       status: "paid",
       orderNumber: order.orderNumber,
       productTitle,
-      amountFormatted: formatUsd(order.amountTotal),
+      amountFormatted: formatMoney(order.amountTotal, order.currency),
       environment: order.environment,
       paidAt: order.paidAt,
       downloadPageUrl,

@@ -4,7 +4,7 @@
 | Security Question | Control Implemented | Tested? | Result |
 | --- | --- | --- | --- |
 | Can an unpaid customer download the PDF? | `validateDownloadToken` requires `order.paymentStatus === 'paid'` and active entitlement | Yes (unit + E2E) | **PASS** |
-| Can a customer alter the price in the browser? | `POST /api/checkout/session` validates only `productId`; amount is read strictly from DB (`priceCents`) | Yes (code + API schema) | **PASS** |
+| Can a customer alter the price in the browser? | `POST /api/checkout/session` validates only `productId`; country comes from Netlify geo and the amount/currency come from the server price table | Yes (code + API schema) | **PASS** |
 | Can a customer guess an asset URL? | PDFs live in `.private-storage/` outside `public/` under UUID keys; API hides `privateStorageKey` | Yes (E2E) | **PASS** |
 | Can a customer use an expired/revoked/over-limit token? | Enforced server-side in `validateDownloadToken` | Yes (unit tests) | **PASS** |
 | Can an invalid webhook mark an order paid? | `stripe.webhooks.constructEvent` rejects invalid signatures with `400` | Yes (E2E) | **PASS** |

@@ -165,10 +165,57 @@ describe("Checkout session route pricing, metadata, and safety gates", () => {
     );
     expect(params.cancel_url).toBe("http://localhost:3000/checkout/cancel");
     expect(params.line_items).toEqual([{ price: "price_test_flagship_699", quantity: 1 }]);
+    expect(params.adaptive_pricing).toEqual({ enabled: false });
     const metadata = params.metadata as Record<string, string>;
     expect(params.client_reference_id).toBe(metadata.orderId);
     expect(metadata.productId).toBe(INITIAL_PRODUCT_ID);
     expect(metadata.environment).toBe("test");
+    const order = await getOrderById(metadata.orderId);
+    expect(order?.currency).toBe("usd");
+    expect(order?.amountSubtotal).toBe(699);
+  });
+
+  it("creates a localized Checkout Session from Netlify geo and ignores client-supplied country or price", async () => {
+    await seedReadyAsset(INITIAL_PRODUCT_ID, "space-flagship-jp");
+    mockSessionCreate.mockResolvedValue({
+      id: "cs_test_flagship_jp",
+      url: "https://checkout.stripe.com/c/pay/cs_test_flagship_jp",
+    });
+    vi.spyOn(stripeClientMod, "getStripeClient").mockReturnValue({
+      checkout: { sessions: { create: mockSessionCreate } },
+    } as unknown as Stripe);
+
+    const geo = Buffer.from(JSON.stringify({ country: { code: "JP" } }), "utf8").toString("base64");
+    const res = await checkoutPost(
+      new Request("http://localhost:3000/api/checkout/session", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-nf-geo": geo,
+        },
+        body: JSON.stringify({
+          productId: INITIAL_PRODUCT_ID,
+          country: "US",
+          currency: "usd",
+          priceCents: 1,
+        }),
+      })
+    );
+
+    expect(res.status).toBe(200);
+    const params = mockSessionCreate.mock.calls[0][0] as {
+      adaptive_pricing: { enabled: boolean };
+      line_items: Array<{ price?: string; price_data?: { unit_amount: number; currency: string } }>;
+      metadata: { orderId: string; currency: string; unitAmount: string; buyerCountry: string };
+    };
+    expect(params.adaptive_pricing).toEqual({ enabled: false });
+    expect(params.line_items[0].price).toBeUndefined();
+    expect(params.line_items[0].price_data).toMatchObject({ currency: "jpy", unit_amount: 980 });
+    expect(params.metadata.buyerCountry).toBe("JP");
+    const order = await getOrderById(params.metadata.orderId);
+    expect(order?.currency).toBe("jpy");
+    expect(order?.amountSubtotal).toBe(980);
+    expect(order?.buyerCountry).toBe("JP");
   });
 
   it("uses authoritative server-side price_data for secondary or repriced books", async () => {

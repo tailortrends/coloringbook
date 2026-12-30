@@ -1,11 +1,50 @@
+const ZERO_DECIMAL_CURRENCIES = new Set([
+  "bif",
+  "clp",
+  "djf",
+  "gnf",
+  "jpy",
+  "kmf",
+  "krw",
+  "mga",
+  "pyg",
+  "rwf",
+  "vnd",
+  "vuv",
+  "xaf",
+  "xof",
+  "xpf",
+]);
+
+export function isZeroDecimalCurrency(currency: string): boolean {
+  const code = currency.toLowerCase();
+  // Stripe treats UGX as zero-decimal in practice but still expects a two-decimal
+  // API amount divisible by 100. Keep UGX out of this set so formatting stays honest.
+  return ZERO_DECIMAL_CURRENCIES.has(code);
+}
+
+export function minorToMajor(amountMinor: number, currency: string): number {
+  const safe = Number.isFinite(amountMinor) ? Math.trunc(amountMinor) : 0;
+  return isZeroDecimalCurrency(currency) ? safe : safe / 100;
+}
+
+export function formatMoney(amountMinor: number, currency: string, locale = "en-US"): string {
+  const code = (currency || "usd").toUpperCase();
+  const digits = isZeroDecimalCurrency(code) ? 0 : 2;
+  try {
+    return new Intl.NumberFormat(locale, {
+      style: "currency",
+      currency: code,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(minorToMajor(amountMinor, code));
+  } catch {
+    return `${minorToMajor(amountMinor, code).toFixed(digits)} ${code}`;
+  }
+}
+
 export function formatUsd(cents: number): string {
-  const safe = Number.isFinite(cents) ? Math.trunc(cents) : 0;
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(safe / 100);
+  return formatMoney(cents, "usd", "en-US");
 }
 
 export function validatePriceCents(cents: number): number {

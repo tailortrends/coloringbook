@@ -16,9 +16,10 @@ import {
   PAPERBACK_PRICE_USD,
   RECOMMENDED_AGE_RANGE,
 } from "@/lib/edition-specs";
-import { formatBytes, formatDimensionsInches, formatUsd } from "@/lib/money";
+import { formatBytes, formatDimensionsInches, formatUsd, isZeroDecimalCurrency, minorToMajor } from "@/lib/money";
 import { INITIAL_PRODUCT_ID } from "@/lib/db/schema";
 import { resolveProductImageUrl } from "@/lib/product-images";
+import type { LocalPrice } from "@/lib/pricing/local-prices";
 import type { PreviewImageItem, ProductRecord, PublicAssetSummary, StoreSettingsRecord } from "@/lib/types";
 
 interface CharacterMeta {
@@ -37,6 +38,8 @@ interface StorefrontViewProps {
   showTestBanner: boolean;
   catalogProducts?: ProductRecord[];
   blockTestEdition?: boolean;
+  localPrice?: LocalPrice;
+  buyerCountry?: string;
 }
 
 export function StorefrontView({
@@ -46,10 +49,14 @@ export function StorefrontView({
   showTestBanner,
   catalogProducts = [],
   blockTestEdition = false,
+  localPrice,
+  buyerCountry = "US",
 }: StorefrontViewProps) {
   const isFlagship = product.id === INITIAL_PRODUCT_ID;
   const category = typeof product.metadata?.category === "string" ? product.metadata.category.trim() : "";
-  const priceFormatted = formatUsd(product.priceCents);
+  const priceFormatted = localPrice?.formatted || formatUsd(product.priceCents);
+  const priceCurrency = (localPrice?.currency || product.currency || "usd").toLowerCase();
+  const priceUnitAmount = localPrice?.unitAmount ?? product.priceCents;
   const characters: CharacterMeta[] = isFlagship
     ? FLAGSHIP_CHARACTERS
     : ((product.metadata?.characters as CharacterMeta[] | undefined) || []);
@@ -169,8 +176,10 @@ export function StorefrontView({
     },
     offers: {
       "@type": "Offer",
-      price: (product.priceCents / 100).toFixed(2),
-      priceCurrency: product.currency.toUpperCase(),
+      price: minorToMajor(priceUnitAmount, priceCurrency).toFixed(
+        isZeroDecimalCurrency(priceCurrency) ? 0 : 2
+      ),
+      priceCurrency: priceCurrency.toUpperCase(),
       availability: canPurchase
         ? "https://schema.org/InStock"
         : "https://schema.org/OutOfStock",
@@ -184,7 +193,7 @@ export function StorefrontView({
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
       />
       <SiteHeader
-        priceCents={product.priceCents}
+        priceFormatted={priceFormatted}
         announcement={settings.announcementBanner}
         showTestBanner={showTestBanner}
         testPdfAttached={Boolean(asset?.isTestEdition)}
@@ -221,6 +230,9 @@ export function StorefrontView({
                   size="lg"
                   disabled={!canPurchase}
                   showRefundNote={false}
+                  currency={priceCurrency}
+                  country={buyerCountry}
+                  unitAmount={priceUnitAmount}
                 />
                 <AmazonPaperbackLink size="lg" />
                 <a href="#look-inside" className="btn-glass btn-lg">
@@ -380,6 +392,9 @@ export function StorefrontView({
               productId={product.id}
               priceFormatted={priceFormatted}
               purchaseDisabled={!canPurchase}
+              currency={priceCurrency}
+              country={buyerCountry}
+              unitAmount={priceUnitAmount}
             />
           </div>
         </section>
@@ -615,6 +630,9 @@ export function StorefrontView({
                   size="lg"
                   disabled={!canPurchase}
                   showRefundNote={false}
+                  currency={priceCurrency}
+                  country={buyerCountry}
+                  unitAmount={priceUnitAmount}
                 />
                 <AmazonPaperbackLink size="lg" />
                 <Link href="/recover" className="btn-glass">

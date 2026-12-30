@@ -8,13 +8,19 @@ import {
   toPublicAssetSummary,
 } from "@/lib/db/repository";
 import { getEnv, isCustomerFacingProduction } from "@/lib/env";
+import { detectVisitorCountry } from "@/lib/pricing/country";
+import { resolveProductPrice } from "@/lib/pricing/local-prices";
 
 export const dynamic = "force-dynamic";
 
-export default async function HomePage() {
+export default async function HomePage(context: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const product = await getProductBySlug(INITIAL_PRODUCT_SLUG);
   const settings = await getStoreSettings();
   const env = getEnv();
+  const searchParams = await context.searchParams;
+  const buyerCountry = await detectVisitorCountry({ searchParams });
 
   if (!product) {
     return (
@@ -31,6 +37,7 @@ export default async function HomePage() {
   const catalogProducts = (await listProducts()).filter(
     (p) => p.status === "active" && p.id !== product.id
   );
+  const localPrice = resolveProductPrice(product, buyerCountry);
   return (
     <StorefrontView
       product={product}
@@ -39,6 +46,8 @@ export default async function HomePage() {
       showTestBanner={env.stripeMode !== "live"}
       catalogProducts={catalogProducts}
       blockTestEdition={isCustomerFacingProduction(env)}
+      localPrice={localPrice}
+      buyerCountry={buyerCountry}
     />
   );
 }

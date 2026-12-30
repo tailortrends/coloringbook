@@ -1,6 +1,6 @@
 import type Stripe from "stripe";
 import { getEnv } from "@/lib/env";
-import { formatUsd } from "@/lib/money";
+import { formatMoney } from "@/lib/money";
 import {
   fulfillOrderAtomically,
   getActiveDigitalAssetForProduct,
@@ -106,11 +106,16 @@ export async function reconcileCheckoutSessionObject(
   const paidAmountTotal = session.amount_total ?? 0;
   const paidTax = session.total_details?.amount_tax ?? 0;
   const paidSubtotal = session.amount_subtotal ?? paidAmountTotal - paidTax;
+  const expectedCurrency = order.currency.toLowerCase();
+  const expectedSubtotal = order.amountSubtotal;
 
+  // Accept only the currency and amount recorded on the order at Checkout Session
+  // creation. Tax may increase amount_total, but the merchandise subtotal must match
+  // exactly so underpaid or tampered sessions cannot unlock the download.
   if (
-    paidCurrency !== order.currency.toLowerCase() ||
-    paidSubtotal < order.amountSubtotal ||
-    paidAmountTotal < order.amountSubtotal
+    paidCurrency !== expectedCurrency ||
+    paidSubtotal !== expectedSubtotal ||
+    paidAmountTotal < expectedSubtotal
   ) {
     return {
       outcome: "mismatch",
@@ -153,12 +158,12 @@ export async function reconcileCheckoutSessionObject(
       idempotencyKey: `${order.id}:owner_notification`,
       emailType: "owner_notification",
       recipient: env.OWNER_NOTIFICATION_EMAIL,
-      subject: `${order.environment === "test" ? "[TEST] " : ""}New Order ${order.orderNumber} (${formatUsd(paidAmountTotal)})`,
+      subject: `${order.environment === "test" ? "[TEST] " : ""}New Order ${order.orderNumber} (${formatMoney(paidAmountTotal, paidCurrency)})`,
       payloadBuilder: (_rawToken, orderNumber) => {
         const tpl = renderOwnerOrderEmail({
           orderNumber,
           productTitle,
-          amountFormatted: formatUsd(paidAmountTotal),
+          amountFormatted: formatMoney(paidAmountTotal, paidCurrency),
           environment: order.environment,
           supportEmail: settings.supportEmail,
         });

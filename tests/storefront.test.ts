@@ -259,6 +259,12 @@ describe("Stripe reconciliation, webhook idempotency & state machine", () => {
     );
     expect(currencyMismatch.outcome).toBe("mismatch");
 
+    const overpayMismatch = await reconcileCheckoutSessionObject(
+      { ...baseSession, amount_subtotal: 799, amount_total: 799 } as unknown as Stripe.Checkout.Session,
+      "status_reconcile"
+    );
+    expect(overpayMismatch.outcome).toBe("mismatch");
+
     const modeMismatch = await reconcileCheckoutSessionObject(
       { ...baseSession, livemode: true } as unknown as Stripe.Checkout.Session,
       "status_reconcile"
@@ -273,6 +279,88 @@ describe("Stripe reconciliation, webhook idempotency & state machine", () => {
 
     expect((await getOrderById(order.id))?.paymentStatus).toBe("pending");
     expect(await listEntitlementsForOrder(order.id)).toHaveLength(0);
+  });
+
+  it("fulfills localized EUR and JPY payments that match the order amount, and rejects a mismatched local session", async () => {
+    await seedAsset();
+
+    const eurOrder = await createPendingOrder({
+      productId: INITIAL_PRODUCT_ID,
+      amountSubtotal: 649,
+      currency: "eur",
+      buyerCountry: "FR",
+      stripeCheckoutSessionId: "cs_test_eur_fr_001",
+      environment: "test",
+    });
+    const eurPaid = await reconcileCheckoutSessionObject(
+      {
+        id: "cs_test_eur_fr_001",
+        livemode: false,
+        status: "complete",
+        payment_status: "paid",
+        payment_intent: "pi_test_eur_fr_001",
+        currency: "eur",
+        amount_subtotal: 649,
+        amount_total: 649,
+        total_details: { amount_tax: 0 },
+        customer_details: { email: "fr@example.com" },
+        metadata: { orderId: eurOrder.id },
+      } as unknown as Stripe.Checkout.Session,
+      "status_reconcile"
+    );
+    expect(eurPaid.outcome).toBe("paid");
+    expect((await getOrderById(eurOrder.id))?.paymentStatus).toBe("paid");
+
+    const italyOrder = await createPendingOrder({
+      productId: INITIAL_PRODUCT_ID,
+      amountSubtotal: 599,
+      currency: "eur",
+      buyerCountry: "IT",
+      stripeCheckoutSessionId: "cs_test_eur_it_001",
+      environment: "test",
+    });
+    const italyWrongTier = await reconcileCheckoutSessionObject(
+      {
+        id: "cs_test_eur_it_001",
+        livemode: false,
+        status: "complete",
+        payment_status: "paid",
+        currency: "eur",
+        amount_subtotal: 649,
+        amount_total: 649,
+        metadata: { orderId: italyOrder.id },
+      } as unknown as Stripe.Checkout.Session,
+      "status_reconcile"
+    );
+    expect(italyWrongTier.outcome).toBe("mismatch");
+
+    const jpyOrder = await createPendingOrder({
+      productId: INITIAL_PRODUCT_ID,
+      amountSubtotal: 980,
+      currency: "jpy",
+      buyerCountry: "JP",
+      stripeCheckoutSessionId: "cs_test_jpy_001",
+      environment: "test",
+    });
+    const jpyPaid = await reconcileCheckoutSessionObject(
+      {
+        id: "cs_test_jpy_001",
+        livemode: false,
+        status: "complete",
+        payment_status: "paid",
+        payment_intent: "pi_test_jpy_001",
+        currency: "jpy",
+        amount_subtotal: 980,
+        amount_total: 980,
+        total_details: { amount_tax: 0 },
+        customer_details: { email: "jp@example.com" },
+        metadata: { orderId: jpyOrder.id },
+      } as unknown as Stripe.Checkout.Session,
+      "status_reconcile"
+    );
+    expect(jpyPaid.outcome).toBe("paid");
+    expect((await getOrderById(jpyOrder.id))?.currency).toBe("jpy");
+    expect((await getOrderById(italyOrder.id))?.paymentStatus).toBe("pending");
   });
 
   it("handles expired sessions cleanly and never grants access", async () => {

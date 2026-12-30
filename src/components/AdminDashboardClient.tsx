@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatBytes, formatDimensionsInches, formatUsd } from "@/lib/money";
+import { formatBytes, formatDimensionsInches, formatMoney, formatUsd } from "@/lib/money";
 import {
   AdminEmailsOperations,
   type EmailOperationsData,
@@ -972,7 +972,7 @@ export function AdminDashboardClient() {
                                   </button>
                                 </td>
                                 <td>{o.customerEmail || "—"}</td>
-                                <td>{formatUsd(o.amountTotal)}</td>
+                                <td>{formatMoney(o.amountTotal, o.currency)}</td>
                                 <td>
                                   <span className={`badge ${orderStatusBadge(o.paymentStatus)}`}>
                                     {o.paymentStatus}
@@ -1101,7 +1101,7 @@ export function AdminDashboardClient() {
                             <tr key={o.id}>
                               <td>{o.orderNumber}</td>
                               <td>{o.customerEmail || "—"}</td>
-                              <td>{formatUsd(o.amountTotal)}</td>
+                              <td>{formatMoney(o.amountTotal, o.currency)}</td>
                               <td>
                                 <span className={`badge ${orderStatusBadge(o.paymentStatus)}`}>
                                   {o.paymentStatus}
@@ -1177,8 +1177,9 @@ export function AdminDashboardClient() {
                         <div className="spec-item">
                           <dt>Amount</dt>
                           <dd>
-                            {formatUsd(selectedOrder.order.amountTotal)}{" "}
+                            {formatMoney(selectedOrder.order.amountTotal, selectedOrder.order.currency)}{" "}
                             {selectedOrder.order.currency.toUpperCase()}
+                            {selectedOrder.order.buyerCountry ? ` · ${selectedOrder.order.buyerCountry}` : ""}
                           </dd>
                         </div>
                         <div className="spec-item">

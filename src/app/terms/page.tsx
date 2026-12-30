@@ -38,9 +38,10 @@ export default function TermsPage() {
 
       <h2>Pricing and taxes</h2>
       <p>
-        Digital PDF prices are displayed in USD. The current flagship digital edition is $6.99 USD unless
-        a different price is shown on the product page. Applicable taxes, if enabled later after owner tax
-        review, will be displayed at checkout before payment confirmation.
+        Digital PDF prices are shown in the visitor’s local currency when an approved country price
+        applies, and otherwise in USD. The current flagship digital edition is $6.99 USD unless a
+        different local price is shown on the product page. Applicable taxes, if enabled later after
+        owner tax review, will be displayed at checkout before payment confirmation.
       </p>
 
       <h2>License</h2>
