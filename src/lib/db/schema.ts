@@ -94,6 +94,7 @@ export function initSchema(db: DatabaseSync): void {
       amount_tax INTEGER NOT NULL DEFAULT 0,
       amount_total INTEGER NOT NULL,
       currency TEXT NOT NULL DEFAULT 'usd',
+      buyer_country TEXT,
       payment_provider TEXT NOT NULL DEFAULT 'stripe',
       payment_status TEXT NOT NULL DEFAULT 'pending'
         CHECK (payment_status IN ('pending', 'paid', 'payment_failed', 'expired', 'refunded', 'disputed')),
@@ -552,6 +553,11 @@ export function upgradeLegacySqliteSchema(db: DatabaseSync): void {
     if (!upCols.has("claimed_at")) db.exec("ALTER TABLE upload_intents ADD COLUMN claimed_at TEXT");
     if (!upCols.has("lease_token")) db.exec("ALTER TABLE upload_intents ADD COLUMN lease_token TEXT");
     if (!upCols.has("lease_expires_at")) db.exec("ALTER TABLE upload_intents ADD COLUMN lease_expires_at TEXT");
+  }
+
+  const orderCols = tableColumns("orders");
+  if (orderCols.size > 0 && !orderCols.has("buyer_country")) {
+    db.exec("ALTER TABLE orders ADD COLUMN buyer_country TEXT");
   }
 }
 

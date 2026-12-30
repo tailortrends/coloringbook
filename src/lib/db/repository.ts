@@ -155,6 +155,7 @@ function mapOrder(row: Record<string, unknown>): OrderRecord {
     amountTax: Number(row.amount_tax),
     amountTotal: Number(row.amount_total),
     currency: String(row.currency),
+    buyerCountry: row.buyer_country ? String(row.buyer_country) : null,
     paymentProvider: "stripe",
     paymentStatus: String(row.payment_status) as PaymentStatus,
     fulfillmentStatus: String(row.fulfillment_status) as FulfillmentStatus,
@@ -678,6 +679,7 @@ export async function createPendingOrder(input: {
   amountSubtotal: number;
   amountTax?: number;
   currency?: string;
+  buyerCountry?: string | null;
   stripeCheckoutSessionId?: string | null;
   environment: EnvironmentMode;
   customerEmail?: string | null;
@@ -692,10 +694,10 @@ export async function createPendingOrder(input: {
   await c.execute(
     `INSERT INTO orders (
       id, order_number, product_id, customer_email, amount_subtotal, amount_tax,
-      amount_total, currency, payment_provider, payment_status, fulfillment_status,
+      amount_total, currency, buyer_country, payment_provider, payment_status, fulfillment_status,
       stripe_checkout_session_id, stripe_payment_intent_id, environment,
       created_at, paid_at, refunded_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'stripe', 'pending', 'unfulfilled', ?, NULL, ?, ?, NULL, NULL, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'stripe', 'pending', 'unfulfilled', ?, NULL, ?, ?, NULL, NULL, ?)`,
     [
       id,
       orderNumber,
@@ -705,6 +707,7 @@ export async function createPendingOrder(input: {
       tax,
       total,
       (input.currency || "usd").toLowerCase(),
+      input.buyerCountry ? input.buyerCountry.toUpperCase() : null,
       input.stripeCheckoutSessionId ?? null,
       input.environment,
       now,

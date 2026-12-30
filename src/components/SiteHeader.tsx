@@ -5,6 +5,7 @@ import { formatUsd } from "@/lib/money";
 
 interface SiteHeaderProps {
   priceCents?: number;
+  priceFormatted?: string;
   announcement?: string;
   showTestBanner?: boolean;
   testPdfAttached?: boolean;
@@ -13,11 +14,13 @@ interface SiteHeaderProps {
 
 export function SiteHeader({
   priceCents = 699,
+  priceFormatted,
   announcement = "",
   showTestBanner = false,
   testPdfAttached = false,
   ctaHref = "/products/space-explorers",
 }: SiteHeaderProps) {
+  const displayPrice = priceFormatted || formatUsd(priceCents);
   return (
     <>
       {(showTestBanner || testPdfAttached) && (
@@ -52,9 +55,9 @@ export function SiteHeader({
             <Link
               href={ctaHref}
               className="btn-gold btn-sm"
-              aria-label={`Get PDF — Digital Edition — ${formatUsd(priceCents)}`}
+              aria-label={`Get PDF — Digital Edition — ${displayPrice}`}
             >
-              <span className="header-cta-desktop" aria-hidden="true">Digital Edition — {formatUsd(priceCents)}</span>
+              <span className="header-cta-desktop" aria-hidden="true">Digital Edition — {displayPrice}</span>
               <span className="header-cta-mobile" aria-hidden="true">Get PDF</span>
             </Link>
           </div>

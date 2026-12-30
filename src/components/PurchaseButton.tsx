@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { trackStorefrontCta } from "@/lib/analytics-client";
+import { minorToMajor } from "@/lib/money";
 
 interface PurchaseButtonProps {
   productId: string;
@@ -12,6 +13,9 @@ interface PurchaseButtonProps {
   disabled?: boolean;
   showRefundNote?: boolean;
   exactLabel?: string;
+  currency?: string;
+  country?: string;
+  unitAmount?: number;
 }
 
 export function PurchaseButton({
@@ -22,12 +26,22 @@ export function PurchaseButton({
   disabled = false,
   showRefundNote = true,
   exactLabel,
+  currency,
+  country,
+  unitAmount,
 }: PurchaseButtonProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function handleCheckout() {
-    trackStorefrontCta("digital_checkout_click");
+    trackStorefrontCta("digital_checkout_click", {
+      currency: currency || "usd",
+      country: country || "US",
+      value:
+        typeof unitAmount === "number"
+          ? minorToMajor(unitAmount, currency || "usd")
+          : undefined,
+    });
     setError(null);
     setLoading(true);
     try {

@@ -10,14 +10,17 @@ import {
   toPublicAssetSummary,
 } from "@/lib/db/repository";
 import { getEnv, isCustomerFacingProduction } from "@/lib/env";
-import { formatUsd } from "@/lib/money";
+import { detectVisitorCountry } from "@/lib/pricing/country";
+import { resolveProductPrice } from "@/lib/pricing/local-prices";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata(context: {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }): Promise<Metadata> {
   const { slug } = await context.params;
+  const searchParams = await context.searchParams;
   const product = await getProductBySlug(slug);
   if (!product || product.status !== "active") {
     return {
@@ -25,8 +28,10 @@ export async function generateMetadata(context: {
       robots: { index: false, follow: false },
     };
   }
+  const buyerCountry = await detectVisitorCountry({ searchParams });
+  const localPrice = resolveProductPrice(product, buyerCountry);
   return {
-    title: `${product.title} (${formatUsd(product.priceCents)})`,
+    title: `${product.title} (${localPrice.formatted})`,
     description: `${product.description} Digital PDF download with 40+ printable pages (44 pages total). No physical product shipped.`,
     alternates: { canonical: `/products/${product.slug}` },
   };
@@ -34,8 +39,10 @@ export async function generateMetadata(context: {
 
 export default async function ProductPage(context: {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { slug } = await context.params;
+  const searchParams = await context.searchParams;
   const product = await getProductBySlug(slug);
   if (!product) notFound();
 
@@ -52,6 +59,8 @@ export default async function ProductPage(context: {
   const catalogProducts = (await listProducts()).filter(
     (p) => p.status === "active" && p.id !== product.id
   );
+  const buyerCountry = await detectVisitorCountry({ searchParams });
+  const localPrice = resolveProductPrice(product, buyerCountry);
 
   return (
     <>
@@ -78,6 +87,8 @@ export default async function ProductPage(context: {
         showTestBanner={env.stripeMode !== "live"}
         catalogProducts={catalogProducts}
         blockTestEdition={isCustomerFacingProduction(env)}
+        localPrice={localPrice}
+        buyerCountry={buyerCountry}
       />
     </>
   );

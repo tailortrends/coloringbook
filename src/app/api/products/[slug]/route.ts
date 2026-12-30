@@ -4,12 +4,14 @@ import {
   getProductBySlug,
   toPublicAssetSummary,
 } from "@/lib/db/repository";
+import { detectCountryFromTrustedSources } from "@/lib/pricing/country";
+import { resolveProductPrice } from "@/lib/pricing/local-prices";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ slug: string }> }
 ) {
   const { slug } = await context.params;
@@ -19,6 +21,11 @@ export async function GET(
   }
 
   const activeAsset = await getActiveDigitalAssetForProduct(product.id);
+  const buyerCountry = detectCountryFromTrustedSources({
+    headers: request.headers,
+    searchParams: new URL(request.url).searchParams,
+  });
+  const localPrice = resolveProductPrice(product, buyerCountry);
   return NextResponse.json({
     product: {
       id: product.id,
@@ -28,6 +35,12 @@ export async function GET(
       description: product.description,
       priceCents: product.priceCents,
       currency: product.currency,
+      localPrice: {
+        country: buyerCountry,
+        currency: localPrice.currency,
+        unitAmount: localPrice.unitAmount,
+        formatted: localPrice.formatted,
+      },
       status: product.status,
       productType: product.productType,
       deliveryType: product.deliveryType,

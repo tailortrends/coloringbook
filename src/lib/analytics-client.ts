@@ -93,12 +93,19 @@ export function trackGaEvent(eventName: string, params?: Record<string, string |
 }
 
 export function trackStorefrontCta(
-  eventType: Extract<AnalyticsEventType, "digital_checkout_click" | "amazon_paperback_click">
+  eventType: Extract<AnalyticsEventType, "digital_checkout_click" | "amazon_paperback_click">,
+  extra?: { currency?: string; country?: string; value?: number }
 ): void {
   sendFirstPartyEvent(eventType);
-  trackGaEvent(eventType === "digital_checkout_click" ? "begin_checkout" : "amazon_paperback_click", {
+  const params: Record<string, string | number> = {
     event_category: "storefront_cta",
-  });
+  };
+  if (eventType === "digital_checkout_click") {
+    if (extra?.currency) params.currency = extra.currency.toUpperCase();
+    if (extra?.country) params.country = extra.country.toUpperCase();
+    if (typeof extra?.value === "number") params.value = extra.value;
+  }
+  trackGaEvent(eventType === "digital_checkout_click" ? "begin_checkout" : "amazon_paperback_click", params);
 }
 
 declare global {

@@ -13,6 +13,12 @@ import { getStripeClient } from "@/lib/stripe/client";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { hashIp } from "@/lib/crypto";
 import { INITIAL_PRODUCT_ID } from "@/lib/db/schema";
+import { detectCountryFromTrustedSources } from "@/lib/pricing/country";
+import {
+  FLAGSHIP_USD_UNIT_AMOUNT,
+  productUsesLocalizedPricing,
+  resolveProductPrice,
+} from "@/lib/pricing/local-prices";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -38,7 +44,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
   }
 
-  // Strictly validate only productId — ignore any client-supplied price or amount
+  // Strictly validate only productId — ignore any client-supplied price, amount, currency, or country
   const parsed = checkoutSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({ error: "A valid productId is required." }, { status: 400 });
@@ -95,26 +101,36 @@ export async function POST(request: Request) {
   }
 
   const environmentMode = env.stripeMode === "live" ? "live" : "test";
+  const buyerCountry = detectCountryFromTrustedSources({
+    headers: request.headers,
+    searchParams: new URL(request.url).searchParams,
+  });
+  const localPrice = resolveProductPrice(product, buyerCountry);
   const order = await createPendingOrder({
     productId: product.id,
-    amountSubtotal: product.priceCents,
-    currency: product.currency,
+    amountSubtotal: localPrice.unitAmount,
+    currency: localPrice.currency,
+    buyerCountry,
     environment: environmentMode,
   });
 
   try {
-    // Only reuse STRIPE_PRICE_ID for the original flagship product at its original $6.99 price.
-    // Newly created or repriced books ALWAYS use authoritative server-side price_data.
+    // Only reuse STRIPE_PRICE_ID for the original flagship product at its original $6.99 USD price.
+    // Localized charges always use authoritative server-side price_data so EUR tiers and
+    // zero-decimal currencies cannot collapse into a single Price ID.
     const useConfiguredPriceId =
       Boolean(env.STRIPE_PRICE_ID) &&
       product.id === INITIAL_PRODUCT_ID &&
-      product.priceCents === 699;
+      product.priceCents === FLAGSHIP_USD_UNIT_AMOUNT &&
+      localPrice.currency === "usd" &&
+      localPrice.unitAmount === FLAGSHIP_USD_UNIT_AMOUNT &&
+      productUsesLocalizedPricing(product);
     const lineItem = useConfiguredPriceId
       ? { price: env.STRIPE_PRICE_ID, quantity: 1 }
       : {
           price_data: {
-            currency: product.currency.toLowerCase(),
-            unit_amount: product.priceCents, // Authoritative server-side integer cents
+            currency: localPrice.currency,
+            unit_amount: localPrice.unitAmount,
             product_data: {
               name: product.title,
               description: "Digital PDF download with 40+ printable pages (44 pages total). No physical product will be shipped.",
@@ -123,6 +139,11 @@ export async function POST(request: Request) {
           quantity: 1,
         };
 
+    // Keep Adaptive Pricing on for default USD sessions so unlisted countries
+    // (Canada, Australia, etc.) still see their local presentment currency.
+    // Disable it only when we already priced the session in a local currency.
+    const adaptivePricingEnabled = localPrice.currency === "usd";
+
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
       line_items: [lineItem],
@@ -130,11 +151,15 @@ export async function POST(request: Request) {
       cancel_url: `${env.PUBLIC_APP_URL}/checkout/cancel`,
       customer_creation: "always",
       client_reference_id: order.id,
+      adaptive_pricing: { enabled: adaptivePricingEnabled },
       metadata: {
         orderId: order.id,
         orderNumber: order.orderNumber,
         productId: product.id,
         environment: environmentMode,
+        buyerCountry,
+        currency: localPrice.currency,
+        unitAmount: String(localPrice.unitAmount),
       },
     });
 

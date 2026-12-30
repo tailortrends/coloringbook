@@ -100,6 +100,7 @@ export interface OrderRecord {
   amountTax: number;
   amountTotal: number;
   currency: string;
+  buyerCountry: string | null;
   paymentProvider: "stripe";
   paymentStatus: PaymentStatus;
   fulfillmentStatus: FulfillmentStatus;
