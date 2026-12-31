@@ -67,6 +67,9 @@ const nextConfig: NextConfig = {
     unoptimized: true,
   },
   serverExternalPackages: ["pdf-lib"],
+  outputFileTracingIncludes: {
+    "/api/sample/download/[token]": ["./assets/samples/Space_Explorers_Free_Sample.pdf"],
+  },
   async headers() {
     const commonHeaders = [
       { key: "X-Frame-Options", value: "DENY" },
@@ -116,24 +119,7 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: "/samples/:path*",
-        headers: [
-          {
-            key: "Cache-Control",
-            value: "public, max-age=86400",
-          },
-          {
-            key: "Content-Type",
-            value: "application/pdf",
-          },
-          {
-            key: "Content-Disposition",
-            value: 'attachment; filename="Space_Explorers_Free_Sample.pdf"',
-          },
-        ],
-      },
-      {
-        source: "/(admin|checkout|download)(.*)",
+        source: "/(admin|checkout|download|sample)(.*)",
         headers: [
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
           { key: "Cache-Control", value: "private, no-store, max-age=0" },

@@ -9,6 +9,7 @@ import {
 } from "@/components/AdminEmailsOperations";
 import { AdminProductsManager } from "@/components/AdminProductsManager";
 import { AdminAnalyticsPanel } from "@/components/AdminAnalyticsPanel";
+import { AdminSampleLeadsPanel } from "@/components/AdminSampleLeadsPanel";
 import type {
   ActivityItem,
   CustomerSummary,
@@ -87,6 +88,7 @@ type AdminTab =
   | "emails"
   | "health"
   | "analytics"
+  | "sample-leads"
   | "settings";
 
 const HEALTH_CATEGORY_LABELS: Record<HealthCheckItem["category"], string> = {
@@ -761,6 +763,7 @@ export function AdminDashboardClient() {
   const navItems: Array<[AdminTab, string]> = [
     ["overview", "Overview"],
     ["analytics", "Analytics"],
+    ["sample-leads", "Sample Leads"],
     ["orders", "Orders"],
     ["customers", "Customers"],
     ["downloads", "Downloads"],
@@ -882,6 +885,7 @@ export function AdminDashboardClient() {
 
             <section className="card-surface admin-main-panel">
               {tab === "analytics" && <AdminAnalyticsPanel />}
+              {tab === "sample-leads" && <AdminSampleLeadsPanel />}
 
               {tab === "overview" && metrics && (
                 <>
