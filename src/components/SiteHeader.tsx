@@ -44,6 +44,7 @@ export function SiteHeader({
           </Link>
 
           <nav className="nav-links" aria-label="Primary navigation">
+            <Link href="/#free-sample">Free Sample</Link>
             <Link href="/#look-inside">Look Inside</Link>
             <Link href="/#meet-crew">Meet the Crew</Link>
             <Link href="/#how-it-works">How It Works</Link>
@@ -51,6 +52,9 @@ export function SiteHeader({
           </nav>
 
           <div className="nav-cta-group">
+            <Link href="/#free-sample" className="btn-glass btn-sm header-sample-link">
+              Free sample
+            </Link>
             <AmazonPaperbackLink size="sm" compactOnMobile />
             <Link
               href={ctaHref}

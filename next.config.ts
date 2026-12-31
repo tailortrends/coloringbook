@@ -116,6 +116,23 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        source: "/samples/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=86400",
+          },
+          {
+            key: "Content-Type",
+            value: "application/pdf",
+          },
+          {
+            key: "Content-Disposition",
+            value: 'attachment; filename="Space_Explorers_Free_Sample.pdf"',
+          },
+        ],
+      },
+      {
         source: "/(admin|checkout|download)(.*)",
         headers: [
           { key: "X-Robots-Tag", value: "noindex, nofollow" },
