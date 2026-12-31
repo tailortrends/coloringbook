@@ -22,6 +22,12 @@ export const PAPERBACK_PAGE_COUNT_LABEL = "84 pages total";
 export const PAPERBACK_PRICE_USD = "$9.99";
 export const PAPERBACK_FORMAT_LABEL = "single-sided print edition";
 
+export const FREE_SAMPLE_PDF_HREF = "/samples/Space_Explorers_Free_Sample.pdf";
+export const FREE_SAMPLE_PDF_FILENAME = "Space_Explorers_Free_Sample.pdf";
+export const FREE_SAMPLE_PAGE_COUNT = 3;
+export const FREE_SAMPLE_DOWNLOAD_LABEL = "Download free sample (3 pages, PDF)";
+export const FREE_SAMPLE_SECTION_ID = "free-sample";
+
 export const FLAGSHIP_CHARACTERS = [
   {
     name: "Nova",

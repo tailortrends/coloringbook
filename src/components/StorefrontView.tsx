@@ -4,12 +4,16 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { PurchaseButton } from "@/components/PurchaseButton";
 import { PreviewGallery } from "@/components/PreviewGallery";
 import { AmazonPaperbackLink } from "@/components/AmazonPaperbackLink";
+import { FreeSampleDownloadButton } from "@/components/FreeSampleDownloadButton";
 import {
   DIGITAL_CTA_LABEL,
   DIGITAL_EDITION_LABEL,
   DIGITAL_PDF_PAGE_COUNT_LABEL,
+  DIGITAL_PDF_TOTAL_PAGES,
   FLAGSHIP_CHARACTERS,
   FLAGSHIP_PREVIEW_OVERRIDES,
+  FREE_SAMPLE_PAGE_COUNT,
+  FREE_SAMPLE_SECTION_ID,
   PAPERBACK_EDITION_LABEL,
   PAPERBACK_FORMAT_LABEL,
   PAPERBACK_PAGE_COUNT_LABEL,
@@ -115,6 +119,14 @@ export function StorefrontView({
     {
       title: "Downloading & printing",
       items: [
+        ...(isFlagship
+          ? [
+              {
+                q: "Can I try sample pages before buying?",
+                a: `Yes. Download the free ${FREE_SAMPLE_PAGE_COUNT}-page printable sample from the Free Sample Pages section. No email is required. The full ${DIGITAL_PDF_PAGE_COUNT_LABEL} Digital Edition PDF is available after checkout.`,
+              },
+            ]
+          : []),
         {
           q: "What file format will I receive?",
           a: "You will receive a standard PDF of the Digital Edition. It opens in free PDF readers on desktop computers, tablets, and phones.",
@@ -154,7 +166,7 @@ export function StorefrontView({
         },
         {
           q: "What is the refund policy?",
-          a: "Digital PDF sales are generally final after successful download, except where we help with technical delivery problems, defective files, or duplicate charges, and except where consumer law requires otherwise. Paperback purchases follow Amazon’s policies. Please review the preview pages and Refund Policy before purchasing.",
+          a: "Digital PDF sales are generally final after successful download, except where we help with technical delivery problems, defective files, or duplicate charges, and except where consumer law requires otherwise. Paperback purchases follow Amazon’s policies. Please review the preview pages, free sample, and Refund Policy before purchasing.",
         },
         {
           q: "How can I contact support?",
@@ -235,9 +247,15 @@ export function StorefrontView({
                   unitAmount={priceUnitAmount}
                 />
                 <AmazonPaperbackLink size="lg" />
-                <a href="#look-inside" className="btn-glass btn-lg">
-                  Preview the Pages ↓
-                </a>
+                {isFlagship ? (
+                  <a href={`#${FREE_SAMPLE_SECTION_ID}`} className="btn-glass btn-lg">
+                    Free sample pages ↓
+                  </a>
+                ) : (
+                  <a href="#look-inside" className="btn-glass btn-lg">
+                    Preview the Pages ↓
+                  </a>
+                )}
               </div>
 
               <p className="paperback-note">
@@ -383,7 +401,10 @@ export function StorefrontView({
               <span className="section-eyebrow">LOOK INSIDE</span>
               <h2 id="inside-heading">A Universe Waiting for Color</h2>
               <p className="section-sub">
-                Tap a page to take a closer look. These previews are smaller samples; the printable PDF arrives separately after purchase.
+                Tap a page to take a closer look. These gallery images are low-resolution previews of the artwork.
+                {isFlagship
+                  ? " Download the free 3-page printable sample below, or get the full printable PDF after purchase."
+                  : " The printable PDF arrives separately after purchase."}
               </p>
             </div>
 
@@ -398,6 +419,53 @@ export function StorefrontView({
             />
           </div>
         </section>
+
+        {isFlagship ? (
+          <section
+            className="section sample-section"
+            id={FREE_SAMPLE_SECTION_ID}
+            aria-labelledby="sample-heading"
+          >
+            <div className="container">
+              <div className="sample-panel card-surface">
+                <div className="section-head sample-head">
+                  <span className="section-eyebrow">FREE SAMPLE PAGES</span>
+                  <h2 id="sample-heading">Print 3 pages and try the adventure</h2>
+                  <p className="section-sub">
+                    Download a free {FREE_SAMPLE_PAGE_COUNT}-page printable PDF of Space Explorers.
+                    No email or purchase required. Print the pages at home and color them with crayons or markers.
+                  </p>
+                </div>
+
+                <div className="sample-download">
+                  <FreeSampleDownloadButton />
+                </div>
+
+                <div className="sample-upsell">
+                  <p>
+                    Enjoyed the sample? Get the full {DIGITAL_PDF_TOTAL_PAGES}-page Digital Edition PDF
+                    for {priceFormatted}, or choose the paperback on Amazon.
+                  </p>
+                  <div className="sample-upsell-actions">
+                    <PurchaseButton
+                      productId={product.id}
+                      label={DIGITAL_CTA_LABEL}
+                      priceFormatted={priceFormatted}
+                      exactLabel={digitalCta}
+                      size="lg"
+                      disabled={!canPurchase}
+                      showRefundNote={false}
+                      currency={priceCurrency}
+                      country={buyerCountry}
+                      unitAmount={priceUnitAmount}
+                    />
+                    <AmazonPaperbackLink size="lg" />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        ) : null}
 
         {/* SECTION 4: STORYTELLING BRIDGE */}
         <section className="section" id="why-explore" aria-labelledby="bridge-heading">

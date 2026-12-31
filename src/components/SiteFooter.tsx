@@ -28,6 +28,7 @@ export function SiteFooter({
             <nav className="footer-col" aria-label="Explore">
               <h2>Explore</h2>
               <Link href="/products/space-explorers">Space Explorers</Link>
+              <Link href="/#free-sample">Free Sample Pages</Link>
               <Link href="/#look-inside">Look Inside</Link>
               <Link href="/#meet-crew">Meet the Crew</Link>
               <a href="https://www.amazon.com/dp/B0HWPW788N" target="_blank" rel="noopener noreferrer">
