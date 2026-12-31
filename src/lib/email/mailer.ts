@@ -165,6 +165,34 @@ export function renderOwnerOrderEmail(params: {
   };
 }
 
+export function renderFreeSampleEmail(params: {
+  downloadPageUrl: string;
+  supportEmail: string;
+}): { subject: string; html: string; text: string } {
+  const subject = "Your free Space Explorers sample pages";
+  const body = `
+    <h1 style="margin:0 0 12px;font-size:22px;color:#ffdb57;">Your free sample is ready</h1>
+    <p style="margin:0 0 16px;">Here are 3 printable Space Explorers pages you can color at home.</p>
+    <p style="margin:24px 0;">
+      <a href="${escapeHtml(params.downloadPageUrl)}" style="display:inline-block;padding:13px 24px;border-radius:999px;background:#ffdb57;color:#171433;font-weight:800;text-decoration:none;">
+        Download the free sample
+      </a>
+    </p>
+    <p style="margin:0;font-size:13px;color:#9d96cb;">This link stays active for 48 hours. If it expires, request the sample again from the website.</p>
+  `;
+  const text = [
+    "Your free Space Explorers sample is ready.",
+    `Download: ${params.downloadPageUrl}`,
+    "This link stays active for 48 hours.",
+    `Need help? Contact ${params.supportEmail}`,
+  ].join("\n");
+  return {
+    subject,
+    html: wrapEmailLayout(subject, body, params.supportEmail),
+    text,
+  };
+}
+
 export async function sendTransactionalEmail(input: SendEmailInput): Promise<EmailDeliveryRecord> {
   const env = getEnv();
 

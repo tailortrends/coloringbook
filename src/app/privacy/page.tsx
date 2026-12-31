@@ -30,7 +30,11 @@ export default function PrivacyPage() {
 
       <h2>Information we collect</h2>
       <ul>
-        <li>Email address provided during Stripe Checkout or a download-recovery request.</li>
+        <li>Email address provided during Stripe Checkout, a download-recovery request, or a free sample request.</li>
+        <li>
+          Optional marketing preference if you check the free-sample offer checkbox. The checkbox is
+          unchecked by default.
+        </li>
         <li>Order records, order numbers, purchase amounts, currency, and Stripe payment reference identifiers.</li>
         <li>
           Download activity needed to protect paid files and troubleshoot support requests, including
@@ -51,7 +55,8 @@ export default function PrivacyPage() {
       <h2>How we use information</h2>
       <ul>
         <li>To process digital PDF purchases and deliver download access.</li>
-        <li>To send purchase confirmations, download-recovery messages, and owner order notifications.</li>
+        <li>To send purchase confirmations, download-recovery messages, free sample download links, and owner order notifications.</li>
+        <li>To send new coloring pages and offers only if you opted in.</li>
         <li>To prevent abuse of download links and investigate support requests.</li>
         <li>To operate, secure, and troubleshoot the storefront.</li>
         <li>To measure storefront traffic, campaign referrals, and primary purchase-button clicks.</li>

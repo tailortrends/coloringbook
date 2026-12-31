@@ -161,7 +161,7 @@ export function initSchema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS email_deliveries (
       id TEXT PRIMARY KEY,
       order_id TEXT,
-      email_type TEXT NOT NULL CHECK (email_type IN ('purchase_confirmation', 'download_recovery', 'owner_notification')),
+      email_type TEXT NOT NULL CHECK (email_type IN ('purchase_confirmation', 'download_recovery', 'owner_notification', 'free_sample')),
       recipient TEXT NOT NULL,
       delivery_status TEXT NOT NULL CHECK (delivery_status IN ('queued', 'accepted', 'simulated', 'failed')),
       provider_message_id TEXT,
@@ -262,7 +262,7 @@ export function initSchema(db: DatabaseSync): void {
       id TEXT PRIMARY KEY,
       idempotency_key TEXT NOT NULL UNIQUE,
       order_id TEXT,
-      email_type TEXT NOT NULL CHECK (email_type IN ('purchase_confirmation', 'download_recovery', 'owner_notification')),
+      email_type TEXT NOT NULL CHECK (email_type IN ('purchase_confirmation', 'download_recovery', 'owner_notification', 'free_sample')),
       recipient TEXT NOT NULL,
       subject TEXT NOT NULL,
       payload_json TEXT NOT NULL,
@@ -328,6 +328,24 @@ export function initSchema(db: DatabaseSync): void {
       ON storefront_analytics_events(source_label, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_storefront_analytics_visitor_created
       ON storefront_analytics_events(visitor_hash, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS free_sample_leads (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      marketing_opt_in INTEGER NOT NULL DEFAULT 0,
+      source TEXT NOT NULL DEFAULT 'free_sample',
+      utm_source TEXT NOT NULL DEFAULT '',
+      utm_medium TEXT NOT NULL DEFAULT '',
+      utm_campaign TEXT NOT NULL DEFAULT '',
+      referrer_host TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      last_requested_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_free_sample_leads_created
+      ON free_sample_leads(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_free_sample_leads_opt_in
+      ON free_sample_leads(marketing_opt_in, created_at DESC);
   `);
 
   upgradeLegacySqliteSchema(db);
@@ -558,6 +576,82 @@ export function upgradeLegacySqliteSchema(db: DatabaseSync): void {
   const orderCols = tableColumns("orders");
   if (orderCols.size > 0 && !orderCols.has("buyer_country")) {
     db.exec("ALTER TABLE orders ADD COLUMN buyer_country TEXT");
+  }
+
+  const deliverySql = tableSql("email_deliveries");
+  if (deliverySql && !deliverySql.includes("'free_sample'")) {
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        CREATE TABLE email_deliveries__new (
+          id TEXT PRIMARY KEY,
+          order_id TEXT,
+          email_type TEXT NOT NULL CHECK (email_type IN ('purchase_confirmation', 'download_recovery', 'owner_notification', 'free_sample')),
+          recipient TEXT NOT NULL,
+          delivery_status TEXT NOT NULL CHECK (delivery_status IN ('queued', 'accepted', 'simulated', 'failed')),
+          provider_message_id TEXT,
+          attempt_count INTEGER NOT NULL DEFAULT 1,
+          sent_at TEXT,
+          failure_reason TEXT,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL
+        );
+        INSERT INTO email_deliveries__new
+        SELECT id, order_id, email_type, recipient, delivery_status, provider_message_id, attempt_count, sent_at, failure_reason, created_at
+        FROM email_deliveries;
+        DROP TABLE email_deliveries;
+        ALTER TABLE email_deliveries__new RENAME TO email_deliveries;
+        CREATE INDEX IF NOT EXISTS idx_email_deliveries_order ON email_deliveries(order_id, created_at DESC);
+      `);
+      db.exec("COMMIT");
+    } catch (err) {
+      try { db.exec("ROLLBACK"); } catch { /* ignore */ }
+      throw err;
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON");
+    }
+  }
+
+  const outboxSql = tableSql("email_outbox");
+  if (outboxSql && !outboxSql.includes("'free_sample'")) {
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      db.exec(`
+        CREATE TABLE email_outbox__new (
+          id TEXT PRIMARY KEY,
+          idempotency_key TEXT NOT NULL UNIQUE,
+          order_id TEXT,
+          email_type TEXT NOT NULL CHECK (email_type IN ('purchase_confirmation', 'download_recovery', 'owner_notification', 'free_sample')),
+          recipient TEXT NOT NULL,
+          subject TEXT NOT NULL,
+          payload_json TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'sent', 'failed', 'permanent_failed')),
+          lease_token TEXT,
+          lease_expires_at TEXT,
+          attempt_count INTEGER NOT NULL DEFAULT 0,
+          max_attempts INTEGER NOT NULL DEFAULT 5,
+          next_attempt_at TEXT NOT NULL,
+          last_error TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE SET NULL
+        );
+        INSERT INTO email_outbox__new
+        SELECT id, idempotency_key, order_id, email_type, recipient, subject, payload_json, status, lease_token, lease_expires_at, attempt_count, max_attempts, next_attempt_at, last_error, created_at, updated_at
+        FROM email_outbox;
+        DROP TABLE email_outbox;
+        ALTER TABLE email_outbox__new RENAME TO email_outbox;
+        CREATE INDEX IF NOT EXISTS idx_email_outbox_due ON email_outbox(status, next_attempt_at);
+      `);
+      db.exec("COMMIT");
+    } catch (err) {
+      try { db.exec("ROLLBACK"); } catch { /* ignore */ }
+      throw err;
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON");
+    }
   }
 }
 

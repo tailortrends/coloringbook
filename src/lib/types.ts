@@ -174,7 +174,7 @@ export interface EmailOutboxRecord {
   id: string;
   idempotencyKey: string;
   orderId: string | null;
-  emailType: "purchase_confirmation" | "download_recovery" | "owner_notification";
+  emailType: "purchase_confirmation" | "download_recovery" | "owner_notification" | "free_sample";
   recipient: string;
   subject: string;
   payloadJson: string;
@@ -215,7 +215,7 @@ export interface StorageDeletionRecord {
 export interface EmailDeliveryRecord {
   id: string;
   orderId: string | null;
-  emailType: "purchase_confirmation" | "download_recovery" | "owner_notification";
+  emailType: "purchase_confirmation" | "download_recovery" | "owner_notification" | "free_sample";
   recipient: string;
   deliveryStatus: "queued" | "accepted" | "simulated" | "failed";
   providerMessageId: string | null;

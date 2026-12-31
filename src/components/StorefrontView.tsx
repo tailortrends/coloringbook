@@ -4,7 +4,7 @@ import { SiteFooter } from "@/components/SiteFooter";
 import { PurchaseButton } from "@/components/PurchaseButton";
 import { PreviewGallery } from "@/components/PreviewGallery";
 import { AmazonPaperbackLink } from "@/components/AmazonPaperbackLink";
-import { FreeSampleDownloadButton } from "@/components/FreeSampleDownloadButton";
+import { FreeSampleSignupForm } from "@/components/FreeSampleSignupForm";
 import {
   DIGITAL_CTA_LABEL,
   DIGITAL_EDITION_LABEL,
@@ -123,7 +123,7 @@ export function StorefrontView({
           ? [
               {
                 q: "Can I try sample pages before buying?",
-                a: `Yes. Download the free ${FREE_SAMPLE_PAGE_COUNT}-page printable sample from the Free Sample Pages section. No email is required. The full ${DIGITAL_PDF_PAGE_COUNT_LABEL} Digital Edition PDF is available after checkout.`,
+                a: `Yes. Enter your email in the Free Sample Pages section to download the free ${FREE_SAMPLE_PAGE_COUNT}-page printable sample. We also email you a download link. The full ${DIGITAL_PDF_PAGE_COUNT_LABEL} Digital Edition PDF is available after checkout.`,
               },
             ]
           : []),
@@ -403,7 +403,7 @@ export function StorefrontView({
               <p className="section-sub">
                 Tap a page to take a closer look. These gallery images are low-resolution previews of the artwork.
                 {isFlagship
-                  ? " Download the free 3-page printable sample below, or get the full printable PDF after purchase."
+                  ? " Request the free 3-page printable sample below, or get the full printable PDF after purchase."
                   : " The printable PDF arrives separately after purchase."}
               </p>
             </div>
@@ -432,13 +432,13 @@ export function StorefrontView({
                   <span className="section-eyebrow">FREE SAMPLE PAGES</span>
                   <h2 id="sample-heading">Print 3 pages and try the adventure</h2>
                   <p className="section-sub">
-                    Download a free {FREE_SAMPLE_PAGE_COUNT}-page printable PDF of Space Explorers.
-                    No email or purchase required. Print the pages at home and color them with crayons or markers.
+                    Enter your email to get a free {FREE_SAMPLE_PAGE_COUNT}-page printable PDF of Space Explorers.
+                    No purchase required. Print the pages at home and color them with crayons or markers.
                   </p>
                 </div>
 
                 <div className="sample-download">
-                  <FreeSampleDownloadButton />
+                  <FreeSampleSignupForm />
                 </div>
 
                 <div className="sample-upsell">
